@@ -1,11 +1,18 @@
 name: Firmware
-on: [push, pull_request]
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+  release:
+    types: [published]
 
 permissions:
   contents: read
 
 jobs:
   cluster:
+    outputs:
+      bundle: ${{ steps.bundle.outputs.artifact-id }}
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     defaults:
@@ -22,6 +29,27 @@ jobs:
         run: |
           python tools/build.py 2>&1 | tee "$RUNNER_TEMP/build.log"
           grep -Fq 'Verified embedded C5 application' "$RUNNER_TEMP/build.log"
+      # Always package the clean images before the incremental test mutates them.
+      - name: Package and replay both USB flash plans offline
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          python tools/package_firmware.py
+          python -m pip install esptool==5.3.0
+          python tests/test_release.py
+      - name: Stage the two verified downloads and their checksums
+        if: github.event_name == 'release' || github.event_name == 'workflow_dispatch'
+        id: bundle
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: durin-firmware-${{ github.run_attempt }}
+          path: |
+            artifacts/release/durin-cardputer-adv.zip
+            artifacts/release/durin-xiao-esp32c5.zip
+            artifacts/release/SHA256SUMS.txt
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
       - name: Confirm a node code change replaces the embedded application
         run: |
           # Use only this disposable checkout. Restore the source even if the build fails.
@@ -63,3 +91,65 @@ jobs:
       - run: bash tests/run-node-observations.sh
       - run: bash tests/run-wdg.sh
       - run: python3 tests/test_private_files.py
+
+  publish:
+    if: github.event_name == 'release' && github.event.action == 'published'
+    needs: [cluster, native-idf, host]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    concurrency: firmware-release-${{ github.event.release.id }}
+    permissions:
+      contents: write
+    steps:
+      # This job never checks out or runs the tagged project's code.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.cluster.outputs.bundle }}
+          path: bundles
+          merge-multiple: true
+          digest-mismatch: error
+      - name: Attach verified files to the triggering release without replacing assets
+        shell: python
+        working-directory: bundles
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_ID: ${{ github.event.release.id }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+          import subprocess
+          from urllib.parse import quote
+
+          repo = os.environ["GITHUB_REPOSITORY"]
+          tag = os.environ["RELEASE_TAG"]
+          release = "releases/" + os.environ["RELEASE_ID"]
+          files = ["durin-cardputer-adv.zip", "durin-xiao-esp32c5.zip", "SHA256SUMS.txt"]
+          hashes = {f: hashlib.sha256(Path(f).read_bytes()).hexdigest() for f in files}
+          if Path(files[-1]).read_bytes() != "".join(f"{hashes[f]}  {f}\n" for f in files[:2]).encode():
+              raise SystemExit("Release checksum mismatch")
+
+          def api(path):
+              return json.loads(subprocess.check_output(["gh", "api", f"repos/{repo}/{path}"]))
+
+          def pending():
+              current = api(release)
+              if current["draft"] or current["tag_name"] != tag:
+                  raise SystemExit("Release was withdrawn or retagged")
+              ref = quote("refs/tags/" + tag, safe="")
+              if api("commits/" + ref)["sha"] != os.environ["GITHUB_SHA"]:
+                  raise SystemExit("The release tag moved after checkout")
+              existing = {a["name"]: a for a in current["assets"]}
+              for name in files:
+                  if name in existing and existing[name].get("digest") != "sha256:" + hashes[name]:
+                      raise SystemExit(f"Refusing to overwrite a different {name}")
+              return [name for name in files if name not in existing]
+
+          missing = pending()
+          if missing:
+              subprocess.run(["gh", "release", "upload", "--repo", repo, "--", tag, *missing], check=True)
+              if pending():
+                  raise SystemExit("Release assets incomplete")
+          print("Verified both firmware ZIPs and checksums on the release")

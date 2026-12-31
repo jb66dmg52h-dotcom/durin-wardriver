@@ -1,5 +1,7 @@
 # Build and lab provisioning
 
+For a ready-to-flash download, start with the [release guide](releases.md).
+
 ## Cardputer ADV with ESP32-C5 companions
 
 Install Git and Python 3.12. From the repository root, run
@@ -32,7 +34,8 @@ Each directory contains its own `bootloader.bin`, `partitions.bin` and
 `firmware.bin`. The node also has `ota_data_initial.bin`. Only the C5
 application is embedded in the ADV. Run `pio run -d firmware/node-c5`
 to build just the node. Keep the two checked-in `partitions.csv` files
-under version control. All generated firmware stays local.
+under version control. Build outputs are ignored by Git. The release workflow distributes only the
+verified ZIPs and their checksums.
 
 The verifier checks the ESP image digests, partition boundaries, bootloader
 sizes, factory offsets and the exact C5 payload in the ADV. Its two SHA-256

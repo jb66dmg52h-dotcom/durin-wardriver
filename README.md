@@ -4,6 +4,15 @@ Public source for the Durin standalone-first passive wardriver: Cardputer ADV
 master, ESP32-C5 nodes, GNSS, SD logging, Wi-Fi/BLE capture, ESP-NOW clustering,
 and receive-only MeshCore support.
 
+## Flash without compiling
+
+On [GitHub Releases](https://github.com/jb66dmg52h-dotcom/durin-wardriver/releases)
+download **durin-cardputer-adv.zip** for the Cardputer ADV or
+**durin-xiao-esp32c5.zip** for a C5 node. Follow the
+[USB installation guide](docs/releases.md) and the README in your ZIP.
+For paired C5 nodes with OTA already set up, update the ADV and press
+**U** under **Nodes**.
+
 ## Build the Cardputer ADV and C5 nodes
 
 With Git and Python 3.12 installed, run this from the repository root.
