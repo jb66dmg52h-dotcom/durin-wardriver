@@ -1,8 +1,64 @@
 # Build and lab provisioning
 
+For a ready-to-flash download, start with the [release guide](releases.md).
+
+## Cardputer ADV with ESP32-C5 companions
+
+Install Git and Python 3.12. From the repository root, run
+`python tools/build.py` (on Windows, `py -3.12 tools/build.py`).
+It sets up PlatformIO Core under `.pio/venv` and verifies the build.
+The first build downloads the compilers and libraries. Use
+`python tools/build.py -j 2` to limit parallel compilation for both boards.
+
+For a manual build in an activated Python environment, use the equivalent
+PlatformIO commands.
+
+```sh
+python -m pip install platformio==6.1.19
+pio run -d firmware/adv-wardriver
+python tests/verify_firmware.py
+```
+
+The middle command builds both applications. It also works as `pio run` from
+`firmware/adv-wardriver`. PlatformIO checks the C5 project on every ADV build,
+so changes to shared code and node sources are picked up on incremental builds.
+A failed node build stops the ADV build. The build ignores any old
+`firmware/adv-wardriver/node-c5.bin` or SD card file.
+
+| Target | PlatformIO output directory |
+| --- | --- |
+| ADV (ESP32-S3) | `firmware/adv-wardriver/.pio/build/cardputer_adv/` |
+| XIAO ESP32-C5 | `firmware/node-c5/.pio/build/seeed_xiao_esp32c5/` |
+
+Each directory contains its own `bootloader.bin`, `partitions.bin` and
+`firmware.bin`. The node also has `ota_data_initial.bin`. Only the C5
+application is embedded in the ADV. Run `pio run -d firmware/node-c5`
+to build just the node. Keep the two checked-in `partitions.csv` files
+under version control. Build outputs are ignored by Git. The release workflow distributes only the
+verified ZIPs and their checksums.
+
+The verifier checks the ESP image digests, partition boundaries, bootloader
+sizes, factory offsets and the exact C5 payload in the ADV. Its two SHA-256
+values identify the finished application files for comparison after copying.
+These checksums detect accidental changes. They provide no authentication. The CI job also makes a temporary
+change to the node code and rebuilds without cleaning. It checks for that
+change in both images.
+
+Both layouts assume 8 MiB flash and reserve 24 KiB at `0x9000` for NVS.
+Before flashing existing hardware, compare the actual layout to the CSVs,
+especially the pairing region. Use the [ADV flash notes](../firmware/adv-wardriver/README.md#build--flash-safety)
+and [C5 bootstrap instructions](node-ota.md). A full erase or padded factory
+image can overwrite pairing data. Building and checking images never flashes
+a device.
+
+## Original native ESP-IDF fallback
+
+The following describes the older master in `firmware/master`. It is a
+separate target and is not needed to build the ADV with its C5 payload.
+
 The firmware saves local beacon observations and fresh capture-time GNSS snapshots to native SD CSV files; see [storage.md](storage.md). It does not yet produce WiGLE/WDGWars exports. The Cardputer always starts in standalone mode and sweeps Canadian 2.4 GHz channels 1–11, including when C5 peers are paired. C activates the provisioned cluster or returns to solo at runtime. The six-page keyboard dashboard is described in [keyboard-ui.md](keyboard-ui.md), including pending hardware checks. See [solo-review.md](solo-review.md) for scan timing and limitations and [gnss.md](gnss.md) for live receiver support. Node ACK is volatile. BLE scan, recoverable journal and service export/upload are not implemented. Keep the cap antenna installed as required by M5Stack; LoRa CS is high and radio reset low, no driver starts it.
 
-## Build from a clean checkout
+### Native build from a clean checkout
 
 Prerequisites: Linux, Git, Python 3.12, compiler tools, host OpenSSL development headers for host tests. Install ESP-IDF's documented OS prerequisites. Firmware needs no Arduino or third-party managed component.
 
@@ -16,7 +72,7 @@ python -m pip install -r tools/python-lock.txt
 ./tests/run.sh
 ```
 
-Run from project root. The Python 3.12 package snapshot is tools/python-lock.txt; IDF recursive submodule revisions are recorded in tools/idf-submodules.lock. The validated environment used CMake 3.30.5 and Ninja 1.11.1.1. build.sh checks IDF commit before building and sets the explicit target. Do not flash a binary built for the other target. Configure flash size only after reading physical board identity; current defaults assume documented 8 MB parts. No PSRAM use assumed. No signed OTA/A-B layout in this test build.
+Run from project root. The Python 3.12 package snapshot is tools/python-lock.txt; IDF recursive submodule revisions are recorded in tools/idf-submodules.lock. The validated environment used CMake 3.30.5 and Ninja 1.11.1.1. build.sh checks IDF commit before building and sets the explicit target. Do not flash a binary built for the other target. Configure flash size only after reading physical board identity; current defaults assume documented 8 MB parts. No PSRAM use assumed. The fallback master has a single application slot. The C5 uses the custom OTA layout.
 
 Flashing later, when boards arrive:
 

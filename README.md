@@ -4,6 +4,48 @@ Public source for the Durin standalone-first passive wardriver: Cardputer ADV
 master, ESP32-C5 nodes, GNSS, SD logging, Wi-Fi/BLE capture, ESP-NOW clustering,
 and receive-only MeshCore support.
 
+## ADV 0.49
+
+While stopped, press **T** on the dashboard to check storage before a
+drive. Every start repeats the test. Use **!CHECK** over USB for the
+same check. New WDG receipts identify the exact file contents. Leave
+older markers on the SD card for review. See the [0.49 field guide](docs/adv-049.md)
+for the result labels, upgrade behavior and recovery steps.
+
+For a hardware check before release, use a successful **Firmware** run's
+[hardware handoff](docs/releases.md#hardware-handoff). The download includes
+an installation guide, the compiled ADV with embedded C5, a separate recovery
+ZIP and a report form.
+
+## Flash without compiling
+
+For a paired cluster that already uses OTA, take **durin-cardputer-adv.zip**
+from [GitHub Releases](https://github.com/jb66dmg52h-dotcom/durin-wardriver/releases).
+Install the ADV. To update the C5s, use **Nodes → U**. Keep boards powered until the
+ADV confirms each running C5 build. See the [OTA guide](docs/node-ota.md).
+
+Use **durin-xiao-esp32c5.zip** for a new node or deliberate USB recovery.
+See the [release guide](docs/releases.md) and the README in the ZIP.
+For display, keypad, memory and storage measurements, see
+[hardware performance and bench checks](docs/hardware-performance.md).
+
+## Build the Cardputer ADV and C5 nodes
+
+With Git and Python 3.12 installed, run this from the repository root.
+
+```sh
+python tools/build.py
+```
+
+This creates a local Python environment under `.pio/`, installs the pinned
+PlatformIO Core, builds the C5, embeds it in the ADV and checks both images.
+The first run requires internet access. No board, SD card, credentials or
+prebuilt firmware is needed. The last two lines show the application paths
+and SHA-256 checksums. Use `-j 2` to limit compiler jobs on smaller machines.
+
+See the [build guide](docs/build-and-provision.md) for direct PlatformIO
+commands and the [C5 update guide](docs/node-ota.md) for the one-time USB bootstrap.
+
 ## Collaboration
 
 This repository is public. Your friend can clone it, open issues, and submit

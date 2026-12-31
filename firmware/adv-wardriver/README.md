@@ -5,9 +5,10 @@ The original native-IDF master and prior artifacts remain as a fallback.
 
 ## Operation
 
-Boots stopped in solo AP mode. START works before GNSS lock so MeshCore can begin
-immediately; AP/BLE/node rows are ignored until a fresh position is available.
-Capture never starts automatically; select START on the dashboard and press Enter.
+The ADV boots stopped. Press **T** on the dashboard to check the SD card,
+journal and node storage, or send `!CHECK` over USB. **R** repeats the test
+and starts on success. R works before GNSS lock. Position-dependent rows
+still require a fresh fix. See the [0.49 field guide](../../docs/adv-049.md).
 Passive Wi-Fi channels 1–11; M switches to passive
 BLE. AP and BLE capture are exclusive. CSVs are WiGLE 1.6 with 14 columns, under
 /wardrive; records deduplicate per file, rolling at 6,144 rows. Accuracy is blank
@@ -52,8 +53,8 @@ Enter to compose, use the normal keyboard and Shift, Enter to queue the message,
 Backspace to edit, or backtick to cancel. Mesh radio receive/transmit follows the
 wardrive Start/Stop state; start a scan before sending. Incoming Public messages
 play a short speaker beep; outgoing messages do not.
-On the dashboard, Left/Right selects Start/Stop, AP/BT, or Nodes and Enter/OK
-activates it. P/Space, M, and C remain shortcuts; S stops and R runs/remounts.
+On the dashboard use T to check, R to start, S to stop and P or Space to
+toggle. M and C remain mode shortcuts.
 The dashboard top bar shows a smoothed battery estimate from the ADV's GPIO10
 ADC and 2:1 divider. Empty/full calibration defaults are 3.30/4.10 V in config.h.
 Files: ; or , previous, . or / next; U upload or D delete, then Enter confirms;
@@ -97,9 +98,48 @@ firmware. Send newline-terminated `!SET_SSID=...`, `!SET_PASSWORD=...`, and
 length, never the value. The files are written through a verified temporary
 file before replacement.
 
-The Uploads page has an UPLOAD ALL button; Enter or U sends every pending CSV and
-MCL file to the appropriate WDG endpoint in one connection session. Capture stays
-stopped afterward until START is pressed.
+### Reading WDG file results
+
+On **Uploads**, Enter or U processes up to 96 pending files per pass. Retained
+files with receipts do not use these slots. **MORE** means another pass is
+needed. Capture stays stopped until you press START again.
+
+The screen counts **files**. To check actual points or row-level decisions,
+look at your WDGWars profile. [WDGWars](https://wdgwars.pl/press) may merge
+samples or process a submission later. A local node acknowledgement, the WDG
+advert counter and a successful TLS link test cannot confirm credit.
+
+When WDG returns numeric `imported` or `captured` fields, the Uploads screen
+sums only the values reported by successful replies in this pass. A dash
+means no count was supplied for that field. These figures may be partial.
+They are separate from points, and they can include a successful batch
+even if a later batch or the local receipt write fails.
+
+The client recognizes a complete JSON object with a top-level `ok: true` or
+`success: true` as a positive reply. A duplicate requires an explicit
+`duplicate_upload` code or flag with HTTP 409. Unknown, incomplete or
+oversized replies (over 8 KiB) do not mark files as sent. Check your
+[upload history](https://wdgwars.pl/changelog) before resubmitting.
+
+| Result | Meaning |
+| --- | --- |
+| SENT | The service acknowledged the file. For MCL, at least one batch was new and the others were acknowledged or already known. |
+| DUP | The service reported a duplicate file or all its batches were duplicates. |
+| SKIP | No eligible MCL records were found. No upload was made. |
+| QUEUED | Processing is deferred. The hold survives a restart. Check WDG before retrying. |
+| LEGACY / CHANGED | Old receipt or different local contents. Check the original and WDG history. |
+| UNCHECKED | Verification deferred while recording. Pause and reopen Files. |
+| REVIEW FILES | At least one file has been held for review. |
+| SERVER BUSY | The service asked the client to slow down. The pass stopped. Wait before trying again. |
+| CHECK SD | A path or receipt could not be safely processed. Keep the original and compare the file with your WDG history before changing any marker. |
+| FAILED | The file did not get a confirmed result. Check the device status and WDG history before retrying. |
+
+The ADV reads new `.CSV.WDG` and `.MCL.WDG` markers back and verifies the
+source SHA-256 before trusting a receipt. Older markers, changed files
+and queued jobs are held out of automatic retries. A local skip cannot
+authorize cleanup. An interrupted MCL can include previously acknowledged
+batches. See [receipt recovery](../../docs/adv-049.md#upgrading-an-sd-card).
+
 The HTTPS client verifies the hostname and trust chain using an embedded
 128-root bundle generated from this Mac's public CA store. It needs network
 time for certificate validity checks. There is no insecure TLS fallback.
@@ -107,13 +147,18 @@ No live upload was authorized as part of the flash test.
 
 ## Build / flash safety
 
-Build with PlatformIO from this folder: pio run.
+Run `pio run` in this folder with PlatformIO Core 6.1.19. The
+[clean checkout instructions](../../docs/build-and-provision.md) include
+installation and an offline verification command. The build creates the
+C5 application from the sibling project, stages it under `.pio/` and checks
+that the ADV image contains it. Both projects include their partition CSVs.
+No manual binary copy is needed.
+
 Pinned platform 55.03.39, Arduino 3.3.9, GFX 1.6.7, TinyGPSPlus 1.1.0,
 NeoPixel 1.12.3, RadioLib 7.7.1, and MeshCore commit `81dbae5`.
 ESP32-S3, 8 MB flash, no PSRAM requirement. The MeshCore Bluetooth companion
 stack is not compiled or instantiated.
-The separate node build uses the repository's pinned ESP-IDF and
-tools/build.sh node-c5.
+For initial C5 installation, see [node bootstrap](../../docs/node-ota.md).
 
 Use the separate bootloader at 0x0, partition table at 0x8000, application at
 0x10000. NVS remains at 0x9000, length 0x6000. The upload hook removes Arduino's
@@ -124,6 +169,10 @@ For initial pairing, the existing native master/node USB provisioning console
 remains the provisioning path; then flash this master without touching NVS.
 
 ## Maintenance / destructive format
+
+Use **Nodes → U** for [routine C5 OTA](../../docs/node-ota.md).
+Send `!HW` over USB at 115200 with a newline for [hardware counters](../../docs/hardware-performance.md).
+It leaves the active screen alone.
 
 USB at 115200 accepts newline-terminated !STATUS, !PAUSE, !RUN, !EJECT,
 !AP, !BT, !NODES. The exact command !FORMAT_SD erases the ADV's inserted
@@ -140,9 +189,14 @@ bash tests/run-ui.sh from the repository root. Protocol tests cover HMAC
 tampering, replay, challenge/session changes and lossy receipt simulations.
 The observation codec and malformed-beacon parser have 100,000 fuzz cases.
 
+The WDG host tests use C++17, pkg-config and the cJSON development package.
+Run `bash tests/run-wdg.sh` from the root. The board uses the SDK copy of
+cJSON. Run `python3 tests/test_private_files.py` to check the SD ignore rules.
+Neither check needs a board, a live account or any collected observations.
+
 The handoff uses compact 32-bit address hashes for deduplication, so rare hash
 collisions may suppress records. Storage browser shows at most 64 files and the
-upload queue 96 per pass. Capture is best effort, not a lossless survey.
+upload queue 96 pending files per pass. Capture is best effort, not a lossless survey.
 MeshCore advert signatures are retained in the raw MCL packet but not yet
 cryptographically verified on-device. Physical screen/keyboard interaction,
 LoRa reception, multi-node RF behavior and live HTTPS upload require bench

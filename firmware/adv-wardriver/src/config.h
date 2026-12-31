@@ -5,7 +5,7 @@
 constexpr const char *PROJECT_NAME = "DURIN";
 constexpr const char *PROJECT_TAGLINE = "WiFi / BLE / MESH / GNSS";
 // Bump for every ADV firmware revision; the splash screen displays this value.
-constexpr const char *FIRMWARE_VERSION = "0.46";
+constexpr const char *FIRMWARE_VERSION = "0.49";
 
 // Cardputer ADV: separate display (FSPI) and SD (HSPI) buses.
 constexpr int PIN_LCD_MOSI = 35;
@@ -14,6 +14,7 @@ constexpr int PIN_LCD_CS = 37;
 constexpr int PIN_LCD_DC = 34;
 constexpr int PIN_LCD_RST = 33;
 constexpr int PIN_LCD_BL = 38;
+constexpr int PIN_KEYBOARD_INT = 11; // TCA8418, active low
 
 constexpr int PIN_SD_MISO = 39;
 constexpr int PIN_SD_MOSI = 14;
@@ -156,7 +157,6 @@ constexpr uint8_t STORAGE_VISIBLE_ROWS = 4;
 constexpr uint8_t STORAGE_INDEX_ENTRIES_PER_LOOP = 8;
 constexpr uint32_t STORAGE_INDEX_SLICE_BUDGET_US = 6000;
 constexpr size_t MAX_PENDING_UPLOAD_FILES = 96;
-constexpr size_t MAX_UPLOAD_MARKERS = 256;
 constexpr size_t MAX_EMPTY_CLEANUP_FILES = 160;
 
 // Power-of-two signature table used to de-dupe the active capture file.

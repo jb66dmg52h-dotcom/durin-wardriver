@@ -1,5 +1,11 @@
 # Start here on your Mac
 
+For a Git checkout, follow the [current build guide](docs/build-and-provision.md).
+It builds the ADV and C5 from source. The instructions below apply only to
+the original handoff ZIP and its bundled binaries.
+
+## Original ZIP handoff
+
 This package transfers the Cardputer cluster project out of its cloud workspace. It does not depend on the original chat syncing into your Mac app.
 
 1. Download cardputer-mac-handoff.zip. If downloading on your iPhone, save it in Files, then Share > AirDrop > your Mac. iCloud Drive is another option.

@@ -1,0 +1,64 @@
+DURIN   /   HARDWARE HANDOFF
+Cardputer ADV @ADV@   |   XIAO ESP32-C5 @C5@
+Commit @COMMIT@
+Build @BUILD@
+
+This is a pre-release for a bench check. No compilation is required.
+Start with the ADV. The correct C5 app is already inside its firmware.
+Use a spare SD card and keep your known-good firmware and settings.
+
+1   INSTALL ONLY THE CARDPUTER ADV
+
+    Extract the whole handoff. Inside durin-cardputer-adv, read README.txt
+    and confirm the board, port, 8 MiB flash and installed layout. Use its
+    esptool command from that folder. The plan uses separate images and
+    skips Durin's pairing area. Never use a full erase or force a mismatch.
+    If the layout is unknown, stop before writing.
+
+    Confirm @ADV@ on the startup screen. The ADV should boot stopped.
+    Leave assembled C5s connected normally. The recovery-only ZIP resets
+    C5 slot selection. Do not use it for routine cluster updates.
+
+2   CHECK THE ADV WITH A SPARE CARD
+
+    With power off, fit a known-good card with more than 16 MiB free.
+    Boot and press T on the stopped dashboard. Look for READY. Check the
+    reported free space, node storage, GPS and battery. This test stays
+    stopped. A GPS warning indoors and zero online peers at rest are OK.
+
+    Optional USB terminal at 115200. Send !CHECK then !HW, each followed
+    by a newline. Copy only the ADV_CHECK and ADV_HW lines into REPORT.txt.
+    A configured cluster should have writer=1 and inbox=1.
+
+    Power down before removing the card. Start without the card. Press T
+    and then R. Expect NO SD CARD and no recording. Power down, put the
+    card back, boot and retry T. With your spare card and a controlled
+    test setup, press R and then S. Confirm that the ADV returns to rest.
+    A near-full spare card should refuse to start when below 16 MiB free.
+    Skip that case if you do not already have a suitable spare.
+
+3   CHECK THE CLUSTER
+
+    Already using Durin OTA on C5 @C5@? ADV @ADV@ does not require a new
+    C5 flash. If you intend to test OTA, use one accessible, paired
+    bench setup first. Nodes > U targets ALL paired base nodes, 1 to 4.
+    The optional fifth peer is excluded. A different build can have the
+    same version string. Use stable power and a known recovery path.
+    Never disconnect power during an update.
+
+    Keep power connected past 100% until VERIFIED. Record each outcome.
+    Retry with the identical ADV binary. Matching validated nodes should
+    be skipped. If a node stays unconfirmed, leave the original files
+    intact and report its node number and displayed error. Do not erase
+    or re-provision to clear a warning.
+
+4   SEND BACK THE RESULTS
+
+    Complete REPORT.txt. Record skipped tests honestly. No live WDG
+    submission is needed. Do not share raw logs, SSIDs, addresses, keys,
+    coordinates, SD contents or credentials. Use the field guide for
+    receipt recovery and the OTA guide for any unexpected update result.
+
+    Field guide  @BASE@/docs/adv-049.md
+    OTA guide    @BASE@/docs/node-ota.md
+    Measurements @BASE@/docs/hardware-performance.md

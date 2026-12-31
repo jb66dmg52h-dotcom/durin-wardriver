@@ -39,6 +39,22 @@ int main(void) {
     assert(out.boot == m.boot && out.seq == 42 && out.length == CL_MAX_PAYLOAD &&
            !memcmp(out.payload, m.payload, m.length));
     assert(!cl_decode(buf, n, badkey, mac, &out));
+    // New boot reports and legacy transfer ACKs share the envelope, but
+    // differ in request sequence and length. Round-trip both over the wire.
+    cl_msg report = m;
+    report.type = CL_OTA_STATUS;
+    report.ack = 1234;
+    report.length = CL_BOOT_REPORT_BYTES;
+    report.payload[0] = CL_BOOT_VALID;
+    size_t boot_bytes = cl_encode(&report, key, mac, mutated);
+    assert(boot_bytes == CL_HEADER + CL_BOOT_REPORT_BYTES + CL_TAG);
+    assert(cl_decode(mutated, boot_bytes, key, mac, &out));
+    assert(out.ack == report.ack && out.length == CL_BOOT_REPORT_BYTES &&
+           !memcmp(out.payload, report.payload, out.length));
+    report.length = 5;
+    report.payload[0] = CL_OTA_COMPLETE;
+    boot_bytes = cl_encode(&report, key, mac, mutated);
+    assert(cl_decode(mutated, boot_bytes, key, mac, &out) && out.length == 5);
     m.type = CL_OTA_DATA;
     m.length = CL_MAX_PAYLOAD;
     assert(cl_encode(&m, key, mac, buf) == CL_MAX_FRAME);

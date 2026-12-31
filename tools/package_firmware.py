@@ -1,0 +1,87 @@
+"""Package only the verified, separate Durin images. Never ship padded factory files."""
+from hashlib import sha256
+import os
+from pathlib import Path
+import subprocess
+import sys
+from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
+
+ROOT = Path(__file__).resolve().parents[1]
+OUT = ROOT / "artifacts/release"
+
+
+def package(name, board, chip, build, segments, notes, version):
+    base = ROOT / "firmware" / build
+    files = {filename: (base / filename).read_bytes() for _, filename in segments}
+    if b"DURIN_CI_INCREMENTAL_NODE" in files["firmware.bin"]:
+        raise ValueError("Refusing to package the incremental test fixture")
+    layout = "".join(f"0x{offset:04x} {file}\n" for offset, file in segments)
+    files["flash_args"] = (
+        "--flash-mode dio --flash-freq 80m --flash-size 8MB\n" + layout
+    ).encode()
+    files["README.txt"] = f"""Durin for {board} (8 MiB)
+{version}
+
+{notes}
+
+Before writing, confirm the board model, flash size and USB port. Back up
+existing settings. These addresses skip Durin's pairing area at 0x9000-0xefff.
+A device with a different layout may lose data. Never use full-chip erase or
+force a chip mismatch. Close any serial monitor first.
+
+1. Get esptool 5 from https://github.com/espressif/esptool/releases
+   or install it with Python using python -m pip install "esptool>=5,<6".
+2. Extract this ZIP. Open a terminal in the folder containing flash_args.
+3. Replace PORT below with your serial port, such as COM5 or /dev/ttyACM0.
+   Keep the quotes around "@flash_args" in PowerShell.
+
+   esptool --chip {chip} --port PORT write-flash "@flash_args"
+
+   With a Python install you can use python -m esptool in place of esptool.
+   Keep power connected until verification completes. Reset the board if needed.
+
+Files and flash addresses
+{layout}""".encode()
+
+    archive = OUT / f"{name}.zip"
+    with ZipFile(archive, "w") as bundle:
+        for filename, data in files.items():
+            # Stable metadata and a board-specific folder even when extracting both ZIPs.
+            bundle.writestr(ZipInfo(f"{name}/{filename}"), data, compress_type=ZIP_DEFLATED)
+    return f"{sha256(archive.read_bytes()).hexdigest()}  {archive.name}\n"
+
+
+def main():
+    subprocess.run([sys.executable, "tests/verify_firmware.py"], cwd=ROOT, check=True)
+    sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
+    if os.environ.get("GITHUB_SHA", sha) != sha:
+        raise ValueError("Checkout does not match the triggering commit")
+    version = f"Commit {sha}"
+    if os.environ.get("RELEASE_TAG"):
+        version = f"Release {os.environ['RELEASE_TAG']}\n{version}"
+    OUT.mkdir(parents=True, exist_ok=True)
+    adv = package(
+        "durin-cardputer-adv", "M5Stack Cardputer ADV", "esp32s3",
+        "adv-wardriver/.pio/build/cardputer_adv",
+        [(0, "bootloader.bin"), (0x8000, "partitions.bin"), (0x10000, "firmware.bin")],
+        "This ADV includes the matching C5 application. For paired, bootstrapped\n"
+        "nodes, open Nodes and press U after updating the ADV. Leave all devices\n"
+        "powered until VERIFIED. A full bar only means the bytes were sent. Retry\n"
+        "with U if needed. Confirmed builds are skipped. No SD copy is needed.",
+        version,
+    )
+    node = package(
+        "durin-xiao-esp32c5", "Seeed Studio XIAO ESP32-C5", "esp32c5",
+        "node-c5/.pio/build/seeed_xiao_esp32c5",
+        [(0x2000, "bootloader.bin"), (0x8000, "partitions.bin"),
+         (0xf000, "ota_data_initial.bin"), (0x20000, "firmware.bin")],
+        "USB bootstrap or recovery. This resets OTA slot selection to the factory\n"
+        "app. For routine updates on paired nodes, use Nodes > U on the updated ADV.",
+        version,
+    )
+    (OUT / "SHA256SUMS.txt").write_bytes((adv + node).encode("ascii"))
+    print(f"Release files in {OUT}\n{adv}{node}", end="")
+
+
+if __name__ == "__main__":
+    main()
