@@ -1,0 +1,14 @@
+**/build/
+**/sdkconfig
+**/sdkconfig.old
+**/managed_components/
+artifacts/
+*.bin
+*.factory.bin
+*.zip
+*.nvs
+*.csv
+*.log
+.DS_Store
+__pycache__/
+*.bin

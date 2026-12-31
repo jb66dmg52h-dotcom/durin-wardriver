@@ -1,0 +1,33 @@
+# Durin Wardriver
+
+Public source for the Durin standalone-first passive wardriver: Cardputer ADV
+master, ESP32-C5 nodes, GNSS, SD logging, Wi-Fi/BLE capture, ESP-NOW clustering,
+and receive-only MeshCore support.
+
+## Collaboration
+
+This repository is public. Your friend can clone it, open issues, and submit
+pull requests without any account changes. Direct push access can be granted
+later from GitHub if needed; never share credentials in issues or source files.
+
+## November 10 ZIP-based ADV port
+
+The new [ADV wardriver](firmware/adv-wardriver/README.md) ports the supplied C6 application to ADV: WiGLE CSV, GNSS-gated AP/BLE capture, keyboard UI, SD file browser, verified HTTPS uploads, and simultaneous receive-only MeshCore capture through the Cap LoRa-1262. Updated C5 nodes send real AP observations to this master. The native-IDF master described below remains a fallback; its diagnostic-only node receiver is not the new observation receiver. Do not use C6 binaries or merged factory images on the ADV.
+
+## Original native-IDF fallback
+
+One standalone-first Cardputer ADV scanner, optionally expanded by four XIAO ESP32-C5 scanners (user SKU 100010048). The Cap LoRa-1262 supplies GNSS and passively receives MeshCore on the Canadian 910.525 MHz narrow preset while Wi-Fi scanning continues; clustered devices are co-located in Canada.
+
+The Cardputer boots in solo mode even with paired nodes, sweeps 2.4 GHz channels 1–11 passively and displays unique APs and the current channel. Press C to activate locally provisioned encrypted ESP-NOW peers; the Cardputer then listens on home channel 6 while nodes 1–3 sweep Canadian 2.4 GHz channels 1–11 and node 4 sweeps the configured Canadian 5 GHz plan. Every node returns to 2.4 GHz channel 6 before reporting over ESP-NOW. Press C again to return to solo scanning. Local beacon observations are written to new native CSV files on SD with fresh GNSS snapshots when available. See [storage behavior and safe eject](docs/storage.md). The protocol includes authenticated session/challenge/replay checks, bounded diagnostic batches, volatile receipt ACKs and retries. Node batches are not yet saved as observations, power-cut recovery is untested, and keys use plaintext lab NVS.
+
+- [Compatibility and pinned-source reuse audit](docs/compatibility-and-reuse.md)
+- [Phase-0 hardware experiment plan](docs/phase-0-plan.md)
+- [Architecture, wire protocol, threat model and phased plan](docs/architecture.md)
+- [Build, flash, provisioning and recovery instructions](docs/build-and-provision.md)
+- [C5 ESP-NOW updates after assembly](docs/node-ota.md)
+- [v0.16 AP capture scheduler and node health](docs/ap-capture-scheduler.md)
+- [Build and test results](docs/validation.md)
+
+Run host checks with `./tests/run.sh`; build targets with `./tools/build.sh master` and `./tools/build.sh node-c5` after exporting the pinned ESP-IDF environment.
+
+The seven-page ADV keyboard dashboard provides manual start/stop, page navigation, runtime solo/cluster switching, SD flush/eject, Upload All, and a live MeshCore reception page. GPS lock marks capture ready but never starts it. The same control starts and stops AP/BLE plus MeshCore reception; Upload All sends pending WiGLE CSV and signed MeshCore MCL batches in one Wi-Fi session. See [keyboard controls and validation status](docs/keyboard-ui.md). The [GNSS page](docs/gnss.md) receives checksummed position, satellite, UTC, altitude and HDOP data from the cap, with no-fix and stale-fix handling. Downloaded prior-art source stays in references/ with original licences, separate from firmware. Evidence snapshots have SHA256 inventories. Do not distribute reference sources as original code.

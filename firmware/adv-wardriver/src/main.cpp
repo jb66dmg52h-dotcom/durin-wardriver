@@ -1,0 +1,6373 @@
+#include <Adafruit_NeoPixel.h>
+#include <Arduino.h>
+#include <Arduino_GFX_Library.h>
+#include <BLEDevice.h>
+#include <ESP_I2S.h>
+#include <HWCDC.h>
+#include <SD.h>
+#include <SPI.h>
+#include <SparkFun_BMI270_Arduino_Library.h>
+#include <TinyGPSPlus.h>
+#include <WiFi.h>
+#include <WiFiClientSecure.h>
+#include <esp_arduino_version.h>
+#include <esp_log.h>
+#include <esp_random.h>
+#include <esp_wifi.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
+#include <mbedtls/base64.h>
+#include <mbedtls/md.h>
+#include <new>
+
+#include "adv_nodes.h"
+#include "axon_detector.h"
+#include "config.h"
+#include "node_writer.h"
+static uint32_t nodeDrive;
+#include "../../common/node_auto.h"
+#include "mesh_radio.h"
+#include <Wire.h>
+#include <sys/time.h>
+extern "C" {
+#include "../../common/mesh_upload.h"
+#include "../../common/ui.h"
+}
+extern const uint8_t trustRoots[] asm("_binary_certs_x509_crt_bundle_start");
+extern const uint8_t trustRootsEnd[] asm("_binary_certs_x509_crt_bundle_end");
+extern const uint8_t nodeC5Bin[] asm("_binary_node_c5_bin_start");
+extern const uint8_t nodeC5BinEnd[] asm("_binary_node_c5_bin_end");
+
+#if SOC_USB_SERIAL_JTAG_SUPPORTED
+#define USB_CONSOLE HWCDCSerial
+#else
+#define USB_CONSOLE Serial
+#endif
+
+class WardriverSecureClient : public WiFiClientSecure {
+  public:
+    void setIoTimeout(uint32_t timeoutMs) {
+        setTimeout(timeoutMs);
+        if (sslclient) {
+            sslclient->socket_timeout = timeoutMs;
+        }
+    }
+};
+
+SPIClass sharedSpi(HSPI);
+SPIClass displaySpi(FSPI);
+Arduino_DataBus *displayBus = new Arduino_HWSPI(PIN_LCD_DC, PIN_LCD_CS, PIN_LCD_SCLK, PIN_LCD_MOSI,
+                                                GFX_NOT_DEFINED, &displaySpi, true);
+class AdvST7789 final : public Arduino_ST7789 {
+  public:
+    using Arduino_ST7789::Arduino_ST7789;
+    bool begin(int32_t speed = GFX_NOT_DEFINED) override {
+        _override_datamode = SPI_MODE0; // ADV works in mode 0; generic ESP32 ST7789 forces mode 3.
+        return Arduino_TFT::begin(speed);
+    }
+};
+Arduino_GFX *lcd =
+    new AdvST7789(displayBus, PIN_LCD_RST, 1, true, TFT_NATIVE_W, TFT_NATIVE_H, 52, 40, 52, 40);
+Arduino_Canvas_Indexed *uiCanvas = new Arduino_Canvas_Indexed(240, 135, lcd);
+Arduino_GFX *gfx = uiCanvas;
+Adafruit_NeoPixel rgb(1, PIN_STATUS_RGB, NEO_GRB + NEO_KHZ800);
+TinyGPSPlus gps;
+HardwareSerial gpsSerial(1);
+I2SClass speakerI2s(I2S_NUM_1);
+bool speakerReady = false;
+
+File logFile;
+String logPath;
+String captureRowBuffer;
+
+enum CaptureMode : uint8_t { CAPTURE_AP, CAPTURE_BT };
+
+CaptureMode captureMode = CAPTURE_AP;
+CaptureMode activeLogCaptureMode = CAPTURE_AP;
+uint32_t seenCaptureHashes[CAPTURE_SIGNATURE_SLOTS] = {};
+uint8_t durableSignatures[(CAPTURE_SIGNATURE_SLOTS + 7) / 8] = {};
+uint32_t observationCount = 0;
+uint32_t scanCount = 0;
+uint32_t bleScanCount = 0;
+uint32_t lastUiMs = 0;
+uint32_t lastDashboardFullUiMs = 0;
+uint32_t lastScanStartedMs = 0;
+uint32_t lastScanFinishedMs = 0;
+uint32_t lastBleScanStartedMs = 0;
+uint32_t lastBleScanFinishedMs = 0;
+uint32_t lastLogFlushMs = 0;
+uint32_t lastDiscoLedMs = 0;
+uint32_t lastSerialHelpMs = 0;
+uint32_t lastBatterySampleMs = 0;
+uint16_t batteryMillivolts = 0;
+uint32_t lastWifiProgressLogMs = 0;
+uint8_t discoHue = 0;
+bool scanRunning = false;
+volatile bool bleScanRunning = false;
+volatile bool bleResultsReady = false;
+volatile bool bleScanCancelled = false;
+bool sdReady = false;
+bool gpsPortReady = false;
+bool uploadMode = false;
+bool sdWriteBusy = false;
+bool sdWriteError = false;
+bool wardriveStarted = false;
+bool serialDumpLockout = false;
+bool wardriveManualPaused = false;
+bool controlsLocked = false;
+bool uploadRequested = false;
+bool uploadRunning = false;
+bool uploadCancelRequested = false;
+uint32_t sdInitFrequencyHz = 0;
+bool dashboardAnimationPrimed = false;
+bool displaySleeping = false;
+BMI270 imu;
+bool imuReady = false;
+bool sleepAccelValid = false;
+float sleepAccelX = 0, sleepAccelY = 0, sleepAccelZ = 0;
+uint32_t lastImuPickupPollMs = 0;
+uint32_t pickupMotionMs = 0;
+uint32_t pickupPoseMs = 0;
+int latestNetworkCount = 0;
+int latestBleDeviceCount = 0;
+uint32_t totalApCount = 0;
+uint32_t interpolatedNodeRows = 0;
+uint32_t totalBtCount = 0;
+uint32_t currentLogObservationCount = 0;
+uint32_t dedupeSignatureCount = 0;
+uint32_t logRowsSinceFlush = 0;
+uint32_t duplicateApCount = 0;
+uint32_t duplicateBtCount = 0;
+uint32_t scanStartFailureCount = 0;
+uint32_t bleScanStartFailureCount = 0;
+uint32_t bleScanTimeoutCount = 0;
+uint32_t bleResultProcessingStartedMs = 0;
+uint32_t lastBleResultProcessingMs = 0;
+uint32_t maxBleResultProcessingMs = 0;
+bool dashboardFrameDrawn = false;
+uint32_t activeGpsBaud = GPS_FALLBACK_BAUD;
+uint32_t activeLogFileOrdinal = 0;
+uint32_t uploadSuccessCount = 0;
+uint32_t uploadFailCount = 0;
+uint32_t uploadDeleteCount = 0;
+uint32_t uploadDeleteFailCount = 0;
+int uploadLastHttpStatus = 0;
+uint8_t lastWifiDisconnectReason = 0;
+uint32_t lastWifiDisconnectMs = 0;
+uint8_t firstWifiJoinFailureReason = 0;
+uint32_t firstWifiJoinFailureMs = 0;
+bool sawWifiDisconnect = false;
+bool wifiJoinActive = false;
+bool lockChordActive = false;
+bool lockChordHandled = false;
+uint32_t lockChordPressedMs = 0;
+uint8_t captureChannelPlanIndex = 0;
+uint8_t currentScanChannel = 0;
+uint32_t lastClusterScanEpoch = UINT32_MAX;
+uint8_t channelNetworkCounts[11] = {};
+uint32_t channelNewHitMs[11] = {};
+bool wifiResultsProcessing = false;
+int wifiPendingNetworkCount = 0;
+int wifiPendingResultIndex = 0;
+uint8_t wifiPendingChannel = 0;
+uint32_t wifiPendingNewCount = 0;
+BLEScan *bleScan = nullptr;
+bool bleReady = false;
+BLEScanResults *blePendingResults = nullptr;
+int blePendingResultIndex = 0;
+uint32_t blePendingNewCount = 0;
+bool bleResultsProcessing = false;
+bool bleLowDutyProfile = false;
+bool axonScanCycle = false;
+uint32_t lastAxonScanFinishedMs = 0;
+uint32_t axonScanCount = 0;
+uint32_t axonDetectionCount = 0;
+
+enum LedMode : uint8_t { LED_STATUS, LED_OFF, LED_RAINBOW, LED_MODE_COUNT };
+
+enum SettingsRow : uint8_t {
+    SETTINGS_WIFI,
+    SETTINGS_PASSWORD,
+    SETTINGS_THEME,
+    SETTINGS_LED,
+    SETTINGS_SAVER,
+    SETTINGS_PICKUP_WAKE,
+    SETTINGS_MESH_BEEP,
+    SETTINGS_AXON_DETECT,
+    SETTINGS_CONFIG,
+    SETTINGS_ROW_COUNT
+};
+
+uint8_t uiTheme = 0;
+constexpr uint8_t UI_THEME_COUNT = 5;
+LedMode ledMode = LED_RAINBOW;
+uint8_t screenSaverOption = 0;
+bool pickupWakeEnabled = true;
+bool meshMessageBeeps = true;
+bool axonDetectionEnabled = true;
+uint8_t settingsSelection = 0;
+bool settingsEditing = false;
+bool keyboardShiftPressed = false;
+uint32_t lastUserInputMs = 0;
+String settingsSsid;
+String settingsPassword;
+String settingsEditValue;
+String settingsNotice;
+
+struct TripStats {
+    bool active = false;
+    bool available = false;
+    uint32_t startedMs = 0;
+    uint32_t stoppedMs = 0;
+    uint32_t rows = 0;
+    uint32_t gpsRows = 0;
+    uint32_t files = 0;
+    uint32_t startAp = 0;
+    uint32_t startBt = 0;
+    uint32_t startNodeRows = 0;
+    uint32_t startNodeDuplicates = 0;
+    uint32_t startMeshRows = 0;
+    uint32_t startDuplicates = 0;
+    uint32_t lastTrackMs = 0;
+    double distanceMeters = 0;
+    double lastLatitude = 0;
+    double lastLongitude = 0;
+    bool hasTrackPoint = false;
+    String lastFile;
+};
+
+TripStats trip;
+
+// Revisit the three non-overlapping 2.4 GHz channels more often while still
+// sweeping every North American channel. This is tuned for a moving receiver.
+constexpr uint8_t CAPTURE_CHANNEL_PLAN[] = {
+    1, 2, 6, 3, 11, 4, 1, 5, 6, 7, 11, 8, 1, 9, 6, 10, 11,
+};
+
+enum UploadState : uint8_t {
+    UPLOAD_IDLE,
+    UPLOAD_CONNECTING,
+    UPLOAD_SENDING,
+    UPLOAD_DONE,
+    UPLOAD_ERROR
+};
+
+UploadState uploadState = UPLOAD_IDLE;
+String uploadStatusText = "IDLE";
+
+struct CsvStats {
+    bool ok = false;
+    uint32_t bytes = 0;
+    uint32_t lines = 0;
+    uint32_t rows = 0;
+    uint32_t rowsWithCoords = 0;
+};
+
+struct LogStats {
+    bool sdOk = false;
+    bool dirOk = false;
+    uint32_t files = 0;
+    uint32_t bytes = 0;
+    uint32_t rows = 0;
+    uint32_t rowsWithCoords = 0;
+    String largestPath;
+    CsvStats largestFile;
+};
+
+struct ButtonState {
+    const char *name = "";
+    int pin = -1;
+    bool lastRawPressed = false;
+    bool pressed = false;
+    bool longReported = false;
+    bool releasedEvent = false;
+    uint32_t rawChangedMs = 0;
+    uint32_t pressedMs = 0;
+    uint32_t releasedHoldMs = 0;
+};
+
+struct LinkConfig {
+    String ssid;
+    String password;
+    String apiKey;
+};
+
+struct LinkTarget {
+    bool found = false;
+    int rssi = -127;
+    int channel = 0;
+    wifi_auth_mode_t auth = WIFI_AUTH_OPEN;
+    uint8_t bssid[6] = {};
+};
+
+struct TlsConnectJob {
+    NetworkClientSecure *client = nullptr;
+    const char *host = nullptr;
+    uint16_t port = 0;
+    uint32_t timeoutMs = 0;
+    volatile bool done = false;
+    volatile int result = 0;
+    volatile UBaseType_t stackHighWater = 0;
+};
+
+LinkTarget linkTargets[MAX_LINK_TARGETS];
+size_t linkTargetCount = 0;
+TlsConnectJob tlsConnectJob;
+
+struct StorageFileItem {
+    String path;
+    String name;
+    uint32_t bytes = 0;
+    bool uploaded = false;
+};
+
+struct UploadCandidate {
+    char path[48] = {};
+    uint32_t bytes = 0;
+};
+
+struct UploadQueueStats {
+    uint32_t csvFiles = 0;
+    uint32_t meshFiles = 0;
+    uint32_t headerOnly = 0;
+    uint32_t uploaded = 0;
+    uint32_t cleaned = 0;
+    uint32_t cleanupFailed = 0;
+    uint32_t emptyCleaned = 0;
+    uint32_t emptyCleanupFailed = 0;
+    uint32_t emptyCleanupOverflow = 0;
+    uint32_t pending = 0;
+    uint32_t overflow = 0;
+    uint32_t markerOverflow = 0;
+};
+
+enum StorageAction : uint8_t {
+    STORAGE_ACTION_UPLOAD,
+    STORAGE_ACTION_DELETE,
+    STORAGE_ACTION_DELETE_ALL
+};
+
+StorageFileItem storageFiles[MAX_STORAGE_FILE_ITEMS];
+UploadCandidate uploadCandidates[MAX_PENDING_UPLOAD_FILES];
+char emptyCleanupPaths[MAX_EMPTY_CLEANUP_FILES][48] = {};
+File storageIndexDir;
+uint32_t storageUploadedPathHashes[MAX_UPLOAD_MARKERS] = {};
+size_t storageFileCount = 0;
+size_t storageSelectedIndex = 0;
+size_t storageTopIndex = 0;
+size_t storageUploadedMarkerCount = 0;
+uint32_t storageIndexEntries = 0;
+uint32_t storageIndexHeaderOnly = 0;
+uint32_t storageIndexStartedMs = 0;
+bool storageIndexRunning = false;
+bool storageIndexStartPending = false;
+bool storageListDirty = true;
+bool storageActionMode = false;
+StorageAction storageAction = STORAGE_ACTION_UPLOAD;
+String storageNotice = "";
+uint32_t storageNoticeMs = 0;
+
+constexpr uint16_t COLOR_BLACK = 0x0000;
+uint16_t COLOR_BLUE = 0x029F;
+uint16_t COLOR_DARK_GRAY = 0x18E3;
+constexpr uint16_t COLOR_RED = 0xF900;
+constexpr uint16_t COLOR_GREEN = 0x66E7;
+uint16_t COLOR_CYAN = 0x05FF;
+uint16_t COLOR_MAGENTA = 0xF81F;
+constexpr uint16_t COLOR_ORANGE = 0xFC60;
+constexpr uint16_t COLOR_YELLOW = 0xFEE0;
+constexpr uint16_t COLOR_WHITE = 0xFFFF;
+uint16_t COLOR_PANEL = 0x1082;
+constexpr uint16_t COLOR_FIELD_BG = 0x0000;
+constexpr uint16_t COLOR_FIELD_LINE = 0x0808;
+constexpr uint16_t COLOR_TILE_BG = 0x0004;
+constexpr uint16_t COLOR_TILE_EDGE = 0x1011;
+constexpr uint16_t COLOR_TEXT_WARM = 0xEFFF;
+uint16_t COLOR_TEXT_MUTED = 0x535F;
+uint16_t COLOR_AP_ACCENT = 0x97E0;
+uint16_t COLOR_BT_ACCENT = 0x4D7F;
+constexpr uint16_t COLOR_SAT_ACCENT = 0xF0B5;
+constexpr uint16_t COLOR_GPS_ACCENT = 0xAFE0;
+constexpr uint16_t COLOR_SD_ACCENT = 0x981F;
+constexpr uint16_t COLOR_REC_ACCENT = 0xF81F;
+constexpr uint16_t COLOR_ALERT_ACCENT = 0xF800;
+
+char SD_TEST_PATH[40];
+
+enum StatusIcon : uint8_t {
+    STATUS_REC,
+    STATUS_SD,
+    STATUS_GPS,
+    STATUS_WIFI,
+    STATUS_UPLOAD,
+    STATUS_ERROR
+};
+
+enum UiScreen : uint8_t {
+    SCREEN_DASHBOARD,
+    SCREEN_NODES,
+    SCREEN_GPS,
+    SCREEN_STORAGE,
+    SCREEN_UPLOADS,
+    SCREEN_SETTINGS,
+    SCREEN_MESH,
+    SCREEN_TRIP_STATS,
+    SCREEN_MODES,
+    SCREEN_AXON
+};
+
+struct AxonRecent {
+    char name[19] = {};
+    char mac[18] = {};
+    int16_t rssi = -127;
+    uint8_t evidence = AXON_EVIDENCE_NONE;
+    uint16_t hits = 0;
+    uint32_t seenMs = 0;
+};
+
+AxonRecent axonRecent[3] = {};
+uint8_t axonRecentCount = 0;
+
+struct MeshRecent {
+    char name[19];
+    char id[9];
+    char role;
+    int16_t rssi;
+    float snr;
+    uint8_t hops;
+    bool wdgEligible;
+    uint32_t seenMs;
+};
+
+MeshRecent meshRecent[3] = {};
+uint8_t meshRecentCount = 0;
+
+struct MeshChatRecent {
+    char text[97];
+    char channel[32];
+    uint32_t timestamp;
+    uint8_t hops;
+    uint8_t repeatersHeard;
+    uint8_t channelIndex;
+    bool outgoing;
+};
+
+MeshChatRecent meshChatRecent[3] = {};
+uint8_t meshChatRecentCount = 0;
+constexpr uint8_t meshLineCount(size_t length) {
+    return (length + 38) / 39;
+}
+static_assert(meshLineCount(39) == 1 && meshLineCount(40) == 2,
+              "Mesh text must wrap after 39 characters");
+bool meshEditing = false;
+bool meshJoiningChannel = false;
+uint8_t meshSelectedChannel = 0;
+String meshDraft;
+String meshNotice;
+
+ButtonState startStopButton = {"START_STOP", PIN_BUTTON_START_STOP};
+UiScreen activeScreen = SCREEN_DASHBOARD;
+uint8_t modesSelection = 0;
+bool pageMenuOpen = false;
+bool confirmNodeUpdate = false;
+uint8_t pageMenuSelection = 0;
+node_auto_state nodeAutoState = {};
+LogStats cachedLogStats;
+uint32_t cachedLogStatsMs = 0;
+bool cachedLogStatsValid = false;
+
+String entryPath(const char *dirPath, const char *name);
+bool ensureLogFile();
+
+void refreshUi(bool force = false);
+void invalidateUi();
+void updateBattery();
+void initStorage();
+void feedGps();
+void startWardrive();
+void stopWardrive(bool manual);
+LogStats readLogStats();
+void printSdLogSummary();
+void handleScanResults(int networkCount);
+void serviceWifiResults();
+void serviceUploadRequest();
+void serviceBusyWork(bool refreshDisplay = true);
+void serviceMeshRadio();
+void testWifiLink();
+LinkConfig loadLinkConfig();
+bool connectUploadWifi(const String &ssid, const String &password);
+bool connectUploadWifi(const String &ssid, const String &password, const LinkTarget &target);
+const char *wifiReasonName(uint8_t reason);
+uint8_t meaningfulWifiFailureReason();
+LinkTarget scanForLinkSsid(const String &ssid);
+void invalidateStorageList();
+void setStorageNotice(const String &notice);
+void loadStorageFileList(bool force = false);
+void serviceStorageFileIndex();
+void moveStorageSelection(int delta);
+void toggleStorageAction();
+void confirmStorageAction();
+void uploadSelectedStorageFile();
+void deleteSelectedStorageFile();
+void deleteAllStorageFiles();
+size_t collectPendingWdgFiles(UploadQueueStats &stats, bool cleanupUploaded = false);
+void printUploadQueueSummary();
+void prepareForUpload();
+bool uploadCsvToWdg(const String &csvPath, const String &apiKey);
+bool uploadMeshToWdg(const String &meshPath, const String &apiKey);
+void setDisplayAwake(bool awake);
+void finalizeActiveLogFile();
+void flushLogIfDue(bool force = false);
+void stopCaptureScan();
+void initWifiScanner();
+void initBleScanner();
+void shutdownBleScanner();
+void restoreCaptureRadio();
+void releaseUiFramebuffer();
+void restoreUiFramebuffer();
+void toggleCaptureMode();
+bool toggleNodeMode();
+void serviceNodeAutoDetect();
+void serviceBleResults();
+void serviceBleWatchdog();
+void serviceAxonDetector();
+void printBleStatus();
+bool writeBleObservation(BLEAdvertisedDevice &device, const String &mac);
+void loadUiSettings();
+void applyTheme();
+void serviceScreenSaver();
+bool handleSettingsKey(char key);
+bool saveConfigBackup();
+bool restoreConfigBackup();
+void updateTripTrack();
+void drawBootScreen(const char *status);
+const char *themeName();
+const char *ledModeName();
+const char *screenSaverName();
+bool provisionSdCredential(const char *name, const char *path, const String &value,
+                           size_t maxLength, bool allowEmpty = false);
+
+const char *captureModeName(CaptureMode mode) {
+    return mode == CAPTURE_BT ? "BT" : "AP";
+}
+
+uint32_t fnv1aSignature(const uint8_t *value, size_t length, uint32_t seed) {
+    uint32_t hash = 2166136261UL ^ seed;
+    for (size_t i = 0; i < length; ++i) {
+        hash ^= value[i];
+        hash *= 16777619UL;
+    }
+
+    // Zero marks an empty slot in the signature table.
+    return hash == 0 ? 1 : hash;
+}
+
+bool signatureKnown(const uint32_t *table, size_t slots, uint32_t hash) {
+    size_t index = hash & (slots - 1);
+    for (size_t probe = 0; probe < slots; ++probe) {
+        uint32_t current = table[index];
+        if (current == hash) {
+            return true;
+        }
+        if (current == 0) {
+            return false;
+        }
+        index = (index + 1) & (slots - 1);
+    }
+
+    return true;
+}
+
+bool commitSignature(uint32_t *table, size_t slots, uint32_t hash) {
+    size_t index = hash & (slots - 1);
+    for (size_t probe = 0; probe < slots; ++probe) {
+        if (table[index] == hash) {
+            return true;
+        }
+        if (table[index] == 0) {
+            table[index] = hash;
+            return true;
+        }
+        index = (index + 1) & (slots - 1);
+    }
+
+    return false;
+}
+
+uint32_t apSignature(const uint8_t *bssid) {
+    return fnv1aSignature(bssid, 6, 0xA911B551UL);
+}
+
+uint32_t btSignature(const uint8_t *address) {
+    return fnv1aSignature(address, ESP_BD_ADDR_LEN, 0xB1E70000UL);
+}
+
+void resetCaptureDedupe() {
+    memset(durableSignatures, 0, sizeof(durableSignatures));
+    memset(seenCaptureHashes, 0, sizeof(seenCaptureHashes));
+    dedupeSignatureCount = 0;
+}
+
+void appendCsvEscapedSanitized(String &target, const char *value, size_t valueLength,
+                               size_t maxLength) {
+    bool quote = false;
+    size_t outputLength = 0;
+    bool replacedLast = false;
+    for (size_t i = 0; i < valueLength && outputLength < maxLength; ++i) {
+        uint8_t c = static_cast<uint8_t>(value[i]);
+        if (c == 0) {
+            break;
+        }
+        if (c >= 0x20 && c <= 0x7E) {
+            quote = quote || c == ',' || c == '"';
+            ++outputLength;
+            replacedLast = false;
+        } else if (!replacedLast) {
+            ++outputLength;
+            replacedLast = true;
+        }
+    }
+
+    if (quote) {
+        target += '"';
+    }
+    outputLength = 0;
+    replacedLast = false;
+    for (size_t i = 0; i < valueLength && outputLength < maxLength; ++i) {
+        uint8_t c = static_cast<uint8_t>(value[i]);
+        if (c == 0) {
+            break;
+        }
+        if (c >= 0x20 && c <= 0x7E) {
+            if (c == '"') {
+                target += '"';
+            }
+            target += static_cast<char>(c);
+            ++outputLength;
+            replacedLast = false;
+        } else if (!replacedLast) {
+            target += '?';
+            ++outputLength;
+            replacedLast = true;
+        }
+    }
+    if (quote) {
+        target += '"';
+    }
+}
+
+void appendCsvEscapedSanitized(String &target, const String &value, size_t maxLength) {
+    appendCsvEscapedSanitized(target, value.c_str(), value.length(), maxLength);
+}
+
+String authModeName(wifi_auth_mode_t auth) {
+    switch (auth) {
+    case WIFI_AUTH_OPEN:
+        return "OPEN";
+    case WIFI_AUTH_WEP:
+        return "WEP";
+    case WIFI_AUTH_WPA_PSK:
+        return "WPA";
+    case WIFI_AUTH_WPA2_PSK:
+        return "WPA2";
+    case WIFI_AUTH_WPA_WPA2_PSK:
+        return "WPA/WPA2";
+    case WIFI_AUTH_WPA2_ENTERPRISE:
+        return "WPA2-EAP";
+    case WIFI_AUTH_WPA3_PSK:
+        return "WPA3";
+    case WIFI_AUTH_WPA2_WPA3_PSK:
+        return "WPA2/WPA3";
+    default:
+        return "UNKNOWN";
+    }
+}
+
+const char *wigleAuthMode(wifi_auth_mode_t auth) {
+    switch (auth) {
+    case WIFI_AUTH_OPEN:
+        return "[OPEN]";
+    case WIFI_AUTH_WEP:
+        return "[WEP]";
+    case WIFI_AUTH_WPA_PSK:
+        return "[WPA_PSK]";
+    case WIFI_AUTH_WPA2_PSK:
+        return "[WPA2_PSK]";
+    case WIFI_AUTH_WPA_WPA2_PSK:
+        return "[WPA_WPA2_PSK]";
+    case WIFI_AUTH_WPA2_ENTERPRISE:
+        return "[WPA2_ENTERPRISE]";
+    case WIFI_AUTH_WPA3_PSK:
+        return "[WPA3_PSK]";
+    case WIFI_AUTH_WPA2_WPA3_PSK:
+        return "[WPA2_WPA3_PSK]";
+    default:
+        return "[UNKNOWN]";
+    }
+}
+
+int wifiFrequencyMhz(int channel) {
+    if (channel == 14) {
+        return 2484;
+    }
+    if (channel >= 1 && channel <= 13) {
+        return 2407 + channel * 5;
+    }
+    if (channel >= 32 && channel <= 177)
+        return 5000 + channel * 5;
+    return 0;
+}
+
+bool gpsHasFreshFix() {
+    return gps.location.isValid() && gps.location.age() < GPS_STALE_MS && gps.date.isValid() &&
+           gps.date.age() < GPS_STALE_MS && gps.time.isValid() && gps.time.age() < GPS_STALE_MS;
+}
+
+uint16_t rgb565(uint8_t r, uint8_t g, uint8_t b) {
+    return ((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3);
+}
+
+uint16_t blendColor(uint16_t a, uint16_t b, float t) {
+    t = constrain(t, 0.0f, 1.0f);
+    uint8_t ar = ((a >> 11) & 0x1F) << 3;
+    uint8_t ag = ((a >> 5) & 0x3F) << 2;
+    uint8_t ab = (a & 0x1F) << 3;
+    uint8_t br = ((b >> 11) & 0x1F) << 3;
+    uint8_t bg = ((b >> 5) & 0x3F) << 2;
+    uint8_t bb = (b & 0x1F) << 3;
+    return rgb565(ar + (br - ar) * t, ag + (bg - ag) * t, ab + (bb - ab) * t);
+}
+
+String displayCount(uint32_t value) {
+    if (value < 100) {
+        char text[4];
+        snprintf(text, sizeof(text), "%02lu", static_cast<unsigned long>(value));
+        return String(text);
+    }
+
+    char text[12];
+    snprintf(text, sizeof(text), "%lu", static_cast<unsigned long>(value));
+    return String(text);
+}
+
+int satelliteCount() {
+    if (!gps.satellites.isValid()) {
+        return 0;
+    }
+    return static_cast<int>(gps.satellites.value());
+}
+
+void appendTimestampUtc(String &target) {
+    char stamp[24];
+    if (gps.date.isValid() && gps.time.isValid()) {
+        snprintf(stamp, sizeof(stamp), "%04d-%02d-%02d %02d:%02d:%02d", gps.date.year(),
+                 gps.date.month(), gps.date.day(), gps.time.hour(), gps.time.minute(),
+                 gps.time.second());
+    } else {
+        uint32_t seconds = millis() / 1000;
+        snprintf(stamp, sizeof(stamp), "uptime:%lu", static_cast<unsigned long>(seconds));
+    }
+    target += stamp;
+}
+
+uint32_t gpsEpochUtc() {
+    if (!gps.date.isValid() || !gps.time.isValid())
+        return 0;
+    int year = gps.date.year();
+    unsigned month = gps.date.month();
+    unsigned day = gps.date.day();
+    year -= month <= 2;
+    int era = (year >= 0 ? year : year - 399) / 400;
+    unsigned yearOfEra = static_cast<unsigned>(year - era * 400);
+    unsigned dayOfYear = (153 * (month + (month > 2 ? -3 : 9)) + 2) / 5 + day - 1;
+    unsigned dayOfEra = yearOfEra * 365 + yearOfEra / 4 - yearOfEra / 100 + dayOfYear;
+    int64_t days = static_cast<int64_t>(era) * 146097 + dayOfEra - 719468;
+    if (days < 0)
+        return 0;
+    return static_cast<uint32_t>(days * 86400 + gps.time.hour() * 3600 + gps.time.minute() * 60 +
+                                 gps.time.second());
+}
+
+void applyTheme() {
+    if (uiTheme == 1) { // Amber
+        COLOR_BLUE = 0x6A00;
+        COLOR_DARK_GRAY = 0x4208;
+        COLOR_CYAN = 0xFEC0;
+        COLOR_MAGENTA = 0xFD20;
+        COLOR_PANEL = 0x20E0;
+        COLOR_TEXT_MUTED = 0x8C40;
+        COLOR_AP_ACCENT = 0xFFE0;
+        COLOR_BT_ACCENT = 0xFBE0;
+    } else if (uiTheme == 2) { // Matrix
+        COLOR_BLUE = 0x0320;
+        COLOR_DARK_GRAY = 0x0200;
+        COLOR_CYAN = 0x07E0;
+        COLOR_MAGENTA = 0xAFE5;
+        COLOR_PANEL = 0x0100;
+        COLOR_TEXT_MUTED = 0x0360;
+        COLOR_AP_ACCENT = 0x87F0;
+        COLOR_BT_ACCENT = 0x05A0;
+    } else if (uiTheme == 3) { // Ocean
+        COLOR_BLUE = 0x0252;
+        COLOR_DARK_GRAY = 0x08E6;
+        COLOR_CYAN = 0x06BF;
+        COLOR_MAGENTA = 0xA2DF;
+        COLOR_PANEL = 0x00E7;
+        COLOR_TEXT_MUTED = 0x6CB5;
+        COLOR_AP_ACCENT = 0x3FB7;
+        COLOR_BT_ACCENT = 0x939F;
+    } else if (uiTheme == 4) { // Sunset
+        COLOR_BLUE = 0x80E9;
+        COLOR_DARK_GRAY = 0x30A4;
+        COLOR_CYAN = 0xFDA6;
+        COLOR_MAGENTA = 0xFA90;
+        COLOR_PANEL = 0x2864;
+        COLOR_TEXT_MUTED = 0xC3CF;
+        COLOR_AP_ACCENT = 0xFEEB;
+        COLOR_BT_ACCENT = 0xFB6B;
+    } else { // Neon
+        COLOR_BLUE = 0x029F;
+        COLOR_DARK_GRAY = 0x18E3;
+        COLOR_CYAN = 0x05FF;
+        COLOR_MAGENTA = 0xF81F;
+        COLOR_PANEL = 0x1082;
+        COLOR_TEXT_MUTED = 0x535F;
+        COLOR_AP_ACCENT = 0x97E0;
+        COLOR_BT_ACCENT = 0x4D7F;
+    }
+    invalidateUi();
+}
+
+void setRgb(uint8_t r, uint8_t g, uint8_t b) {
+    rgb.setPixelColor(0, rgb.Color(r, g, b));
+    rgb.show();
+}
+
+uint32_t colorWheel(uint8_t pos) {
+    struct LedColor {
+        uint8_t r;
+        uint8_t g;
+        uint8_t b;
+    };
+    constexpr LedColor palette[] = {
+        {236, 0, 142},
+        {150, 255, 0},
+        {0, 156, 255},
+        {160, 0, 255},
+    };
+    constexpr uint8_t steps = 64;
+    uint8_t segment = (pos / steps) % 4;
+    uint8_t next = (segment + 1) % 4;
+    uint8_t local = pos % steps;
+    uint8_t r =
+        palette[segment].r + ((int16_t)palette[next].r - palette[segment].r) * local / steps;
+    uint8_t g =
+        palette[segment].g + ((int16_t)palette[next].g - palette[segment].g) * local / steps;
+    uint8_t b =
+        palette[segment].b + ((int16_t)palette[next].b - palette[segment].b) * local / steps;
+    return rgb.Color(r, g, b);
+}
+
+void updateDiscoLed() {
+    uint32_t now = millis();
+    if (lastDiscoLedMs && now - lastDiscoLedMs < DISCO_LED_INTERVAL_MS) {
+        return;
+    }
+
+    lastDiscoLedMs = now;
+    if (ledMode == LED_OFF) {
+        setRgb(0, 0, 0);
+    } else if (ledMode == LED_STATUS) {
+        if (sdWriteError)
+            setRgb(48, 0, 0);
+        else if (uploadRunning)
+            setRgb(0, 20, 48);
+        else if (wardriveStarted)
+            setRgb(0, 48, 6);
+        else
+            setRgb(32, 10, 0);
+    } else {
+        rgb.setPixelColor(0, colorWheel(discoHue++));
+        rgb.show();
+    }
+}
+
+void setupBacklight() {
+    pinMode(PIN_LCD_BL, OUTPUT);
+    digitalWrite(PIN_LCD_BL, HIGH);
+    setDisplayAwake(true);
+}
+
+void writeBacklight(uint8_t brightness) {
+    digitalWrite(PIN_LCD_BL, brightness ? HIGH : LOW);
+}
+
+bool readImu(float &ax, float &ay, float &az, float &gx, float &gy, float &gz) {
+    if (!imuReady || imu.getSensorData() != BMI2_OK)
+        return false;
+    ax = imu.data.accelX;
+    ay = imu.data.accelY;
+    az = imu.data.accelZ;
+    gx = imu.data.gyroX;
+    gy = imu.data.gyroY;
+    gz = imu.data.gyroZ;
+    return isfinite(ax) && isfinite(ay) && isfinite(az) && isfinite(gx) && isfinite(gy) &&
+           isfinite(gz);
+}
+
+void initImu() {
+    uint8_t address = 0;
+    for (uint8_t candidate : {BMI2_I2C_PRIM_ADDR, BMI2_I2C_SEC_ADDR}) {
+        Wire.beginTransmission(candidate);
+        if (Wire.endTransmission() == 0) {
+            address = candidate;
+            break;
+        }
+    }
+    imuReady = address && imu.beginI2C(address, Wire) == BMI2_OK;
+    Serial.printf("ADV IMU=%s address=0x%02x\n", imuReady ? "ready" : "unavailable", address);
+}
+
+void setDisplayAwake(bool awake) {
+    if (awake) {
+        writeBacklight(DISPLAY_BRIGHTNESS);
+        displaySleeping = false;
+        sleepAccelValid = false;
+        pickupMotionMs = pickupPoseMs = 0;
+        return;
+    }
+
+    if (!displaySleeping) {
+        gfx->fillScreen(COLOR_BLACK);
+        gfx->flush();
+        writeBacklight(0);
+        displaySleeping = true;
+        float gx, gy, gz;
+        sleepAccelValid = readImu(sleepAccelX, sleepAccelY, sleepAccelZ, gx, gy, gz);
+        pickupMotionMs = pickupPoseMs = 0;
+        dashboardFrameDrawn = false;
+        dashboardAnimationPrimed = false;
+    }
+}
+
+void servicePickupWake() {
+    uint32_t now = millis();
+    if (!ui_pickup_wake_active(pickupWakeEnabled, displaySleeping, imuReady) ||
+        now - lastImuPickupPollMs < IMU_PICKUP_POLL_MS)
+        return;
+    lastImuPickupPollMs = now;
+    float ax, ay, az, gx, gy, gz;
+    if (!readImu(ax, ay, az, gx, gy, gz))
+        return;
+    if (!sleepAccelValid) {
+        sleepAccelX = ax;
+        sleepAccelY = ay;
+        sleepAccelZ = az;
+        sleepAccelValid = true;
+        return;
+    }
+    if (ui_pickup_motion_detected(ax, ay, az, gx, gy, gz, IMU_PICKUP_ACCEL_MIN_SQUARED,
+                                  IMU_PICKUP_ACCEL_MAX_SQUARED, IMU_PICKUP_GYRO_SQUARED)) {
+        pickupMotionMs = now;
+    }
+    bool armed = pickupMotionMs && now - pickupMotionMs <= IMU_PICKUP_MOTION_WINDOW_MS;
+    bool changed = ui_pickup_pose_changed(sleepAccelX, sleepAccelY, sleepAccelZ, ax, ay, az,
+                                          IMU_PICKUP_COS_SQUARED);
+    if (!armed || !changed)
+        pickupPoseMs = 0;
+    else if (!pickupPoseMs)
+        pickupPoseMs = now;
+    else if (now - pickupPoseMs >= IMU_PICKUP_HOLD_MS) {
+        lastUserInputMs = now;
+        setDisplayAwake(true);
+        refreshUi(true);
+        Serial.println("Display wake: sustained pickup motion");
+    }
+}
+
+void serviceScreenSaver() {
+    servicePickupWake();
+    uint32_t timeout = ui_saver_timeout_ms(screenSaverOption);
+    if (!displaySleeping && !uploadRunning && timeout && millis() - lastUserInputMs >= timeout) {
+        setDisplayAwake(false);
+    }
+}
+
+bool keyboardReady = false;
+bool keyboardRegister(uint8_t reg, uint8_t value) {
+    Wire.beginTransmission(0x34);
+    Wire.write(reg);
+    Wire.write(value);
+    return Wire.endTransmission() == 0;
+}
+int keyboardRead(uint8_t reg) {
+    Wire.beginTransmission(0x34);
+    Wire.write(reg);
+    if (Wire.endTransmission(false) != 0 || Wire.requestFrom(0x34, 1) != 1)
+        return -1;
+    return Wire.read();
+}
+void initButtons() {
+    pinMode(startStopButton.pin, INPUT_PULLUP);
+    startStopButton.pressed = startStopButton.lastRawPressed =
+        digitalRead(startStopButton.pin) == LOW;
+    startStopButton.rawChangedMs = millis();
+    Wire.begin(8, 9, 100000);
+    Wire.setTimeOut(10);
+    const uint8_t setup[][2] = {{1, 0},    {0x1d, 0x7f}, {0x1e, 0xff}, {0x1f, 0},
+                                {0x29, 0}, {0x2a, 0},    {0x2b, 0},    {0x2c, 0},
+                                {0x2d, 0}, {0x2e, 0},    {1, 1}};
+    keyboardReady = true;
+    for (auto &r : setup)
+        keyboardReady &= keyboardRegister(r[0], r[1]);
+    for (unsigned i = 0; i < 10; i++)
+        keyboardRead(4);
+    keyboardRegister(2, 0x1f);
+    Serial.printf("ADV keyboard=%s\n", keyboardReady ? "ready" : "unavailable");
+}
+
+void serviceG0Button() {
+    bool rawPressed = digitalRead(startStopButton.pin) == LOW;
+    uint32_t now = millis();
+    if (rawPressed != startStopButton.lastRawPressed) {
+        startStopButton.lastRawPressed = rawPressed;
+        startStopButton.rawChangedMs = now;
+    }
+    if (rawPressed == startStopButton.pressed ||
+        now - startStopButton.rawChangedMs < BUTTON_DEBOUNCE_MS)
+        return;
+    startStopButton.pressed = rawPressed;
+    if (!rawPressed)
+        return;
+
+    lastUserInputMs = now;
+    if (displaySleeping)
+        setDisplayAwake(true);
+    if (ui_go_starts_wardrive(gpsHasFreshFix(), wardriveStarted)) {
+        startWardrive();
+    } else {
+        refreshUi(true);
+    }
+}
+
+bool speakerRegister(uint8_t reg, uint8_t value) {
+    Wire.beginTransmission(0x18);
+    Wire.write(reg);
+    Wire.write(value);
+    return Wire.endTransmission() == 0;
+}
+
+void initSpeaker() {
+    static const uint8_t codec[][2] = {
+        {0x00, 0x80}, {0x01, 0xB5}, {0x02, 0x18}, {0x0D, 0x01},
+        {0x12, 0x00}, {0x13, 0x10}, {0x32, 0xBF}, {0x37, 0x08},
+    };
+    speakerI2s.setPins(PIN_SPEAKER_BCLK, PIN_SPEAKER_WS, PIN_SPEAKER_DATA);
+    speakerReady =
+        speakerI2s.begin(I2S_MODE_STD, 16000, I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_STEREO);
+    for (auto &entry : codec)
+        speakerReady &= speakerRegister(entry[0], entry[1]);
+    Serial.printf("ADV speaker=%s\n", speakerReady ? "ready" : "unavailable");
+}
+
+void beepShortChirp() {
+    if (!speakerReady)
+        return;
+    constexpr uint32_t sampleRate = 16000;
+    constexpr uint32_t frequency = 2800;
+    constexpr uint32_t frames = sampleRate * 60 / 1000;
+    int16_t samples[64 * 2];
+    uint32_t writtenFrames = 0;
+    while (writtenFrames < frames) {
+        uint32_t count = min<uint32_t>(64, frames - writtenFrames);
+        for (uint32_t i = 0; i < count; ++i) {
+            float phase = 2.0f * PI * frequency * (writtenFrames + i) / sampleRate;
+            int16_t sample = static_cast<int16_t>(sinf(phase) * 7000.0f);
+            samples[i * 2] = sample;
+            samples[i * 2 + 1] = sample;
+        }
+        speakerI2s.write(reinterpret_cast<uint8_t *>(samples), count * 2 * sizeof(int16_t));
+        writtenFrames += count;
+    }
+    memset(samples, 0, sizeof(samples));
+    speakerI2s.write(reinterpret_cast<uint8_t *>(samples), sizeof(samples));
+}
+
+void beepNodeDisconnect() {
+    if (!speakerReady)
+        return;
+    beepShortChirp();
+    delay(70);
+    beepShortChirp();
+}
+
+void invalidateUi() {
+    dashboardFrameDrawn = false;
+    dashboardAnimationPrimed = false;
+    lastUiMs = 0;
+    lastDashboardFullUiMs = 0;
+}
+
+void setScreen(UiScreen screen) {
+    if (activeScreen == screen) {
+        return;
+    }
+    confirmNodeUpdate = false;
+    if (activeScreen == SCREEN_STORAGE && screen != SCREEN_STORAGE &&
+        (storageIndexRunning || storageIndexStartPending)) {
+        storageIndexDir.close();
+        storageIndexRunning = false;
+        storageIndexStartPending = false;
+        storageListDirty = true;
+    }
+    if (activeScreen == SCREEN_SETTINGS && screen != SCREEN_SETTINGS) {
+        settingsEditing = false;
+        settingsEditValue = "";
+    }
+    if (activeScreen == SCREEN_MESH && screen != SCREEN_MESH) {
+        meshEditing = false;
+        meshJoiningChannel = false;
+        meshDraft = "";
+    }
+    activeScreen = screen;
+    invalidateUi();
+    if (activeScreen == SCREEN_STORAGE) {
+        storageActionMode = false;
+    } else if (activeScreen == SCREEN_SETTINGS) {
+        loadUiSettings();
+    }
+    Serial.printf("UI screen=%u\n", static_cast<unsigned int>(activeScreen));
+}
+
+void nextScreen() {
+    setScreen(static_cast<UiScreen>((activeScreen + 1) % UI_PAGE_COUNT));
+}
+void ejectStorage() {
+    stopWardrive(true);
+    finalizeActiveLogFile();
+    meshRadioCloseLog();
+    storageIndexDir.close();
+    storageIndexRunning = storageIndexStartPending = false;
+    SD.end();
+    sdReady = false;
+    setStorageNotice("SAFE TO REMOVE SD");
+    Serial.println("SD flushed, closed, unmounted");
+}
+
+bool startNodeUpdate() {
+    confirmNodeUpdate = false;
+    if (advNodesUpdateStatus().active)
+        return true;
+    stopWardrive(true);
+    setScreen(SCREEN_NODES);
+    stopCaptureScan();
+    shutdownBleScanner();
+    initWifiScanner();
+    nodeAutoState.probing = false;
+    nodeAutoState.suppressed = true;
+    size_t imageSize = static_cast<size_t>(nodeC5BinEnd - nodeC5Bin);
+    bool started = advNodesUpdateStart(nodeC5Bin, imageSize);
+    setStorageNotice(started ? "NODE OTA STARTED" : "NODE OTA FAILED");
+    Serial.printf("NODE_OTA result=%s\n", started ? "STARTED" : "FAILED");
+    refreshUi(true);
+    return started;
+}
+
+void serviceButtons() {
+    static uint32_t lastPoll;
+    static unsigned errors;
+    if (!keyboardReady || millis() - lastPoll < 20)
+        return;
+    lastPoll = millis();
+    int count = keyboardRead(3);
+    if (count < 0) {
+        if (++errors >= 3)
+            keyboardReady = false;
+        return;
+    }
+    errors = 0;
+    if (!(count & 15)) {
+        keyboardRegister(2, 0x1f);
+        return;
+    }
+    int event = keyboardRead(4);
+    if (event < 0)
+        return;
+    if (ui_key_is_shift(event)) {
+        keyboardShiftPressed = (event & 0x80) != 0;
+        if (keyboardShiftPressed) {
+            lastUserInputMs = millis();
+            if (displaySleeping) {
+                setDisplayAwake(true);
+                refreshUi(true);
+            }
+        }
+        return;
+    }
+    if (ui_key_is_opt(event)) {
+        if (!(event & 0x80))
+            return;
+        lastUserInputMs = millis();
+        if (displaySleeping) {
+            setDisplayAwake(true);
+            refreshUi(true);
+            return;
+        }
+        if (uploadRunning || advNodesUpdateStatus().active)
+            return;
+        confirmNodeUpdate = false;
+        pageMenuOpen = !pageMenuOpen;
+        if (pageMenuOpen) {
+            pageMenuSelection = static_cast<uint8_t>(activeScreen) < UI_PAGE_COUNT
+                                    ? static_cast<uint8_t>(activeScreen)
+                                    : static_cast<uint8_t>(SCREEN_MODES);
+        }
+        refreshUi(true);
+        return;
+    }
+    char key = (settingsEditing || meshEditing || activeScreen == SCREEN_MESH)
+                   ? ui_key_text(event, keyboardShiftPressed)
+                   : ui_key(event);
+    if (!key)
+        return;
+    lastUserInputMs = millis();
+    if (displaySleeping) {
+        setDisplayAwake(true);
+        refreshUi(true);
+        return;
+    }
+    if (uploadRunning) {
+        if (key == 's' || key == '\b')
+            uploadCancelRequested = true;
+        return;
+    }
+    if (advNodesUpdateStatus().active)
+        return;
+    if (pageMenuOpen) {
+        if (key == ',' || key == ';' || key == '.' || key == '/') {
+            pageMenuSelection = ui_grid_move_2x5(pageMenuSelection, key);
+        } else if (key == '\r') {
+            uint8_t wardAction =
+                ui_menu_ward_action(pageMenuSelection, gpsHasFreshFix(), wardriveStarted);
+            pageMenuOpen = false;
+            setScreen(static_cast<UiScreen>(pageMenuSelection));
+            if (wardAction == UI_WARD_START)
+                startWardrive();
+            else if (wardAction == UI_WARD_STOP)
+                stopWardrive(true);
+        } else if (key == '`' || key == '\b') {
+            pageMenuOpen = false;
+        }
+        refreshUi(true);
+        return;
+    }
+    if (activeScreen == SCREEN_SETTINGS && handleSettingsKey(key)) {
+        refreshUi(true);
+        return;
+    }
+    if (activeScreen == SCREEN_MESH) {
+        if (meshEditing) {
+            if (key == '`') {
+                meshEditing = false;
+                meshJoiningChannel = false;
+                meshDraft = "";
+                meshNotice = "CANCELED";
+            } else if (key == '\b') {
+                if (meshDraft.length())
+                    meshDraft.remove(meshDraft.length() - 1);
+            } else if (key == '\r') {
+                if (meshJoiningChannel) {
+                    int8_t joined = meshRadioJoinHashtag(meshDraft.c_str());
+                    if (joined >= 0) {
+                        meshSelectedChannel = static_cast<uint8_t>(joined);
+                        meshNotice = String("JOINED ") + meshDraft;
+                        meshDraft = "";
+                        meshEditing = false;
+                        meshJoiningChannel = false;
+                    } else {
+                        meshNotice = meshDraft.length() < 2 ? "TYPE #CHANNEL"
+                                                            : "CHANNEL LIST FULL / INVALID";
+                    }
+                } else if (!meshDraft.length()) {
+                    meshNotice = "TYPE A MESSAGE";
+                } else {
+                    bool queued =
+                        meshRadioSend(meshSelectedChannel, meshDraft.c_str(), gpsEpochUtc());
+                    meshNotice = queued ? "MESSAGE QUEUED" : "LORA RADIO NOT READY";
+                    if (queued) {
+                        meshDraft = "";
+                        meshEditing = false;
+                    }
+                }
+            } else if (key >= 0x20 && key <= 0x7e && meshDraft.length() < 80) {
+                meshDraft += key;
+            }
+            refreshUi(true);
+            return;
+        }
+        uint8_t channelCount = meshRadioChannelCount();
+        if (channelCount && (key == ',' || key == ';' || key == '.' || key == '/')) {
+            meshSelectedChannel = static_cast<uint8_t>(
+                (meshSelectedChannel + channelCount + ((key == ',' || key == ';') ? -1 : 1)) %
+                channelCount);
+            char channelName[32] = {};
+            meshRadioChannelName(meshSelectedChannel, channelName, sizeof(channelName));
+            meshNotice = String("CHANNEL ") + channelName;
+            refreshUi(true);
+            return;
+        }
+        if (key == '#') {
+            meshEditing = true;
+            meshJoiningChannel = true;
+            meshDraft = "#";
+            meshNotice = "TYPE #CHANNEL NAME";
+            refreshUi(true);
+            return;
+        }
+        if (key == '\r') {
+            meshEditing = true;
+            meshJoiningChannel = false;
+            meshDraft = "";
+            char channelName[32] = {};
+            meshRadioChannelName(meshSelectedChannel, channelName, sizeof(channelName));
+            meshNotice = String("MESSAGE TO ") + channelName;
+            refreshUi(true);
+            return;
+        }
+    }
+    if (activeScreen == SCREEN_MODES && (key == ',' || key == ';' || key == '.' || key == '/')) {
+        modesSelection = ui_menu_move(modesSelection, (key == ',' || key == ';') ? -1 : 1, 4);
+        refreshUi(true);
+        return;
+    }
+    if (activeScreen == SCREEN_MODES && key == '\r') {
+        if (modesSelection == 3) {
+            setScreen(SCREEN_AXON);
+            refreshUi(true);
+            return;
+        }
+        key = ui_dashboard_action(modesSelection);
+    }
+    if (activeScreen == SCREEN_NODES) {
+        uint8_t action = ui_node_update_key(key, wardriveStarted, confirmNodeUpdate);
+        if (action != UI_NODE_KEY_PASS) {
+            confirmNodeUpdate = action == UI_NODE_UPDATE_ASK;
+            if (action == UI_NODE_UPDATE_START)
+                startNodeUpdate();
+            else
+                refreshUi(true);
+            return;
+        }
+    }
+    if (activeScreen == SCREEN_NODES && key == '\r') {
+        bool enabled = toggleNodeMode();
+        setStorageNotice(enabled ? "CLUSTER: HOME CH6" : "SOLO / AUTO WATCHING");
+    } else if (activeScreen == SCREEN_TRIP_STATS && key == '\r')
+        setScreen(SCREEN_DASHBOARD);
+    else if (key >= '1' && key <= '8')
+        setScreen(static_cast<UiScreen>(key - '1'));
+    else if (key == '\t')
+        nextScreen();
+    else if (key == '\b' || key == 96) {
+        storageActionMode = false;
+        setScreen(SCREEN_DASHBOARD);
+    } else if (key == 'p' || key == ' ') {
+        if (wardriveStarted)
+            stopWardrive(true);
+        else
+            startWardrive();
+    } else if (key == 's')
+        stopWardrive(true);
+    else if (key == 'r')
+        startWardrive();
+    else if (key == 'm')
+        toggleCaptureMode();
+    else if (key == 'c') {
+        if (captureMode != CAPTURE_AP)
+            setStorageNotice("NODES REQUIRE AP MODE");
+        else {
+            bool enabled = toggleNodeMode();
+            setStorageNotice(enabled ? "CLUSTER: HOME CH6" : "SOLO / CHECK PAIRING");
+        }
+    } else if (key == 'e' && activeScreen == SCREEN_STORAGE)
+        ejectStorage();
+    else if (activeScreen == SCREEN_STORAGE) {
+        if (key == ';' || key == ',') {
+            storageActionMode = false;
+            moveStorageSelection(-1);
+        } else if (key == '.' || key == '/') {
+            storageActionMode = false;
+            moveStorageSelection(1);
+        } else if (ui_delete_all_requested(key, keyboardShiftPressed, sdReady)) {
+            storageActionMode = true;
+            storageAction = STORAGE_ACTION_DELETE_ALL;
+            setStorageNotice("ENTER DELETE ALL / TAB CANCEL");
+        } else if (key == 'd' && storageFileCount) {
+            storageActionMode = true;
+            storageAction = STORAGE_ACTION_DELETE;
+            setStorageNotice("ENTER DELETE / TAB CANCEL");
+        } else if (key == 'u' && storageFileCount) {
+            storageActionMode = true;
+            storageAction = STORAGE_ACTION_UPLOAD;
+            setStorageNotice("ENTER UPLOAD / TAB CANCEL");
+        } else if (key == '\r' && storageActionMode)
+            confirmStorageAction();
+    } else if (ui_upload_all_action(activeScreen, key)) {
+        uploadRequested = true;
+    }
+    refreshUi(true);
+}
+
+void serviceBusyWork(bool refreshDisplay) {
+    feedGps();
+    serviceMeshRadio();
+    updateDiscoLed();
+    if (uploadRunning) {
+        serviceButtons();
+    }
+    serviceScreenSaver();
+    if (refreshDisplay) {
+        refreshUi();
+    }
+    delay(1);
+}
+
+void printButtonStatus() {
+    Serial.printf("Keyboard ready=%u\n", keyboardReady);
+}
+void updateBattery() {
+    uint32_t now = millis();
+    if (lastBatterySampleMs && now - lastBatterySampleMs < BATTERY_SAMPLE_MS)
+        return;
+    lastBatterySampleMs = now;
+    uint32_t adcMv = 0;
+    for (uint8_t i = 0; i < 8; i++)
+        adcMv += analogReadMilliVolts(PIN_BATTERY_ADC);
+    uint16_t sample = static_cast<uint16_t>((adcMv / 8) * BATTERY_ADC_DIVIDER);
+    if (sample < 2500 || sample > 5000)
+        return;
+    batteryMillivolts =
+        batteryMillivolts ? static_cast<uint16_t>((batteryMillivolts * 3UL + sample) / 4) : sample;
+}
+void advText(int x, int y, const String &text, uint16_t color = COLOR_WHITE, uint8_t size = 1) {
+    gfx->setTextSize(size);
+    gfx->setTextColor(color);
+    gfx->setCursor(x, y);
+    gfx->print(text);
+}
+void drawBootScreen(const char *status) {
+    (void)status;
+    gfx->fillScreen(COLOR_BLACK);
+    advText(10, 23, "       /\\", COLOR_ORANGE);
+    advText(10, 33, "  /\\  /  \\  /\\", COLOR_TEXT_WARM);
+    advText(10, 43, " /  \\/ /\\ \\/  \\", COLOR_TEXT_WARM);
+    advText(10, 53, "/_____/  \\_____\\", COLOR_ORANGE);
+    advText(10, 63, "|  <>  <>  <>  |", COLOR_WHITE);
+    advText(10, 73, "|===============|", COLOR_ORANGE);
+    advText(10, 83, " \\_____________/", COLOR_TEXT_WARM);
+    advText(128, 43, PROJECT_NAME, COLOR_TEXT_WARM, 3);
+    advText(138, 76, String("VERSION ") + FIRMWARE_VERSION, COLOR_TEXT_MUTED);
+    advText(134, 91, "by royaltoast", COLOR_TEXT_MUTED);
+    gfx->flush();
+}
+void refreshUi(bool force) {
+    if (displaySleeping)
+        return;
+    if (!force && millis() - lastUiMs < UI_REFRESH_MS)
+        return;
+    lastUiMs = millis();
+    updateBattery();
+    auto nodes = advNodesStatus();
+    auto nodeUpdate = advNodesUpdateStatus();
+    auto mesh = meshRadioStatus();
+    gfx->fillScreen(COLOR_BLACK);
+    gfx->fillRect(0, 0, 240, 17, COLOR_PANEL);
+    const char *titles[] = {"WARDRIVE", "NODES",    "GNSS",       "SD FILES", "UPLOADS",
+                            "SETTINGS", "MESHCORE", "TRIP STATS", "MODES",    "AXON"};
+    advText(5, 5,
+            pageMenuOpen ? String(PROJECT_NAME) + " / PAGES"
+                         : String(PROJECT_NAME) + " / " + titles[activeScreen],
+            COLOR_CYAN);
+    if (!pageMenuOpen) {
+        String radioStatus =
+            nodes.enabled ? String("NODES ") + nodes.online + "/" + nodes.configured : "SOLO";
+        advText(150, 5, radioStatus, COLOR_AP_ACCENT);
+    }
+    if (!pageMenuOpen && activeScreen == SCREEN_DASHBOARD) {
+        uint8_t percent = ui_battery_percent(batteryMillivolts, BATTERY_EMPTY_MV, BATTERY_FULL_MV);
+        uint16_t color = percent > 50 ? COLOR_GREEN : percent > 20 ? COLOR_ORANGE : COLOR_RED;
+        advText(211, 5, batteryMillivolts ? String(percent) + "%" : "--%", color);
+    }
+    if (pageMenuOpen) {
+        const char *labels[] = {wardriveStarted ? "STOP WD" : "WARD",
+                                "NODES",
+                                "GNSS",
+                                "FILES",
+                                "UPLOAD",
+                                "SETTINGS",
+                                "MESH",
+                                "TRIP",
+                                "MODES",
+                                "AXON"};
+        for (uint8_t i = 0; i < UI_PAGE_COUNT; i++) {
+            int x = 4 + (i % 2) * 118;
+            int y = 20 + (i / 2) * 21;
+            bool selected = i == pageMenuSelection;
+            bool stopTile = i == SCREEN_DASHBOARD && wardriveStarted;
+            gfx->fillRect(x, y, 112, 18,
+                          stopTile   ? COLOR_RED
+                          : selected ? COLOR_BLUE
+                                     : COLOR_TILE_BG);
+            gfx->drawRect(x, y, 112, 18, selected ? COLOR_CYAN : COLOR_TILE_EDGE);
+            advText(x + (112 - strlen(labels[i]) * 6) / 2, y + 5, labels[i],
+                    selected || stopTile ? COLOR_WHITE : COLOR_TEXT_WARM);
+        }
+        const char *openPage[] = {"dashboard", "nodes",    "GNSS",       "files", "uploads",
+                                  "settings",  "MeshCore", "trip stats", "modes", "Axon"};
+        static_assert(sizeof(openPage) / sizeof(openPage[0]) == UI_PAGE_COUNT, "Missing page hint");
+        String hint = "ENTER opens ";
+        hint += openPage[pageMenuSelection];
+        switch (ui_menu_ward_action(pageMenuSelection, gpsHasFreshFix(), wardriveStarted)) {
+        case UI_WARD_START:
+            hint = "ENTER starts recording";
+            break;
+        case UI_WARD_STOP:
+            hint = "ENTER stops recording";
+            break;
+        }
+        advText(5, 126, hint, COLOR_WHITE);
+        advText(180, 126, "OPT close", COLOR_TEXT_MUTED);
+    } else if (activeScreen == SCREEN_DASHBOARD) {
+        bool storageHealthy = sdReady && !sdWriteError;
+        if (wardriveStarted && !storageHealthy) {
+            advText(5, 22, "NOT SAVING", COLOR_RED);
+        } else {
+            advText(5, 22,
+                    wardriveStarted        ? "REC"
+                    : wardriveManualPaused ? "STOPPED"
+                    : gpsHasFreshFix()     ? "READY"
+                                           : "WAIT GPS",
+                    wardriveStarted ? COLOR_MAGENTA : COLOR_ORANGE);
+        }
+        advText(90, 22,
+                !sdReady       ? "NO SD"
+                : sdWriteError ? "SD ERROR"
+                               : "SD OK",
+                storageHealthy ? COLOR_GREEN : COLOR_RED);
+        advText(178, 22, gpsHasFreshFix() ? "GPS FIX" : "NO FIX",
+                gpsHasFreshFix() ? COLOR_GREEN : COLOR_ORANGE);
+        String count = String(captureMode == CAPTURE_AP ? totalApCount : totalBtCount);
+        String sats = String(satelliteCount());
+        gfx->drawRect(4, 38, 153, 95, COLOR_DARK_GRAY);
+        gfx->drawRect(164, 38, 73, 95, COLOR_DARK_GRAY);
+        const char *countLabel = captureModeName(captureMode);
+        advText(4 + (153 - strlen(countLabel) * 12) / 2, 50, countLabel, COLOR_AP_ACCENT, 2);
+        uint8_t countSize = count.length() <= 4   ? 5
+                            : count.length() <= 6 ? 4
+                            : count.length() <= 8 ? 3
+                                                  : 2;
+        advText(4 + (153 - static_cast<int>(count.length()) * 6 * countSize) / 2, 76, count,
+                COLOR_AP_ACCENT, countSize);
+        if (wardriveStarted && captureMode == CAPTURE_AP && trip.startedMs) {
+            uint32_t rate =
+                ui_rate_per_minute(totalApCount - trip.startAp, millis() - trip.startedMs);
+            String rateText = String(rate) + " AP/MIN";
+            advText(4 + (153 - static_cast<int>(rateText.length()) * 6) / 2, 122, rateText,
+                    COLOR_TEXT_MUTED);
+        }
+        advText(176, 50, "SATS", COLOR_MAGENTA, 2);
+        uint8_t satsSize = ui_counter_text_size(sats.length());
+        advText(164 + (73 - static_cast<int>(sats.length()) * 6 * satsSize) / 2, 79, sats,
+                COLOR_MAGENTA, satsSize);
+    } else if (activeScreen == SCREEN_NODES) {
+        if (confirmNodeUpdate) {
+            advText(5, 30, "Stop drive and", COLOR_ORANGE, 2);
+            advText(5, 50, "update nodes?", COLOR_ORANGE, 2);
+            advText(5, 82, "ENTER  Stop and update", COLOR_WHITE);
+            advText(5, 99, "BACK   Keep recording", COLOR_WHITE);
+        } else if (nodeUpdate.active) {
+            uint8_t percent =
+                nodeUpdate.size
+                    ? static_cast<uint8_t>((static_cast<uint64_t>(nodeUpdate.sent) * 100) /
+                                           nodeUpdate.size)
+                    : 0;
+            advText(5, 24, String("UPDATING NODE ") + nodeUpdate.node, COLOR_ORANGE, 2);
+            advText(5, 50,
+                    String("Node ") + (nodeUpdate.completed + nodeUpdate.failed + 1) + " of " +
+                        nodeUpdate.total + "   " + percent + "%",
+                    COLOR_CYAN);
+            gfx->drawRect(5, 70, 230, 16, COLOR_DARK_GRAY);
+            gfx->fillRect(7, 72, (226 * percent) / 100, 12, COLOR_ORANGE);
+            advText(5, 101,
+                    String(nodeUpdate.sent / 1024) + " / " + String(nodeUpdate.size / 1024) + " KB",
+                    COLOR_TEXT_MUTED);
+            advText(5, 121, "KEEP ADV + NODES POWERED", COLOR_WHITE);
+        } else {
+            advText(5, 24, String("ONLINE ") + nodes.online + "/" + nodes.configured, COLOR_GREEN,
+                    2);
+            AdvNodeDetail details[5] = {};
+            uint8_t detailCount = advNodeDetails(details, 5);
+            for (uint8_t i = 0; i < detailCount; ++i) {
+                int y = 44 + i * 12;
+                String line = String("N") + String(details[i].node) + "  ";
+                if (details[i].online) {
+                    line += String(details[i].rssi);
+                    line += " RX";
+                    line += details[i].receipts;
+                    line += " Q";
+                    line += details[i].queued;
+                    line += " S";
+                    line += details[i].saved;
+                    line += " D";
+                    line += details[i].duplicates;
+                    line += " N";
+                    line += details[i].nacks;
+                    line += " Q";
+                    line += details[i].queueDrops;
+                    line += " R";
+                    line += details[i].retries;
+                } else {
+                    line += "WAIT ";
+                    if (details[i].ageMs != UINT32_MAX) {
+                        line += details[i].ageMs / 1000;
+                        line += "s";
+                    }
+                }
+                if (details[i].online && details[i].sendErrors) {
+                    line += " E";
+                    line += details[i].sendErrors;
+                }
+                advText(5, y, line, details[i].online ? COLOR_CYAN : COLOR_TEXT_MUTED);
+            }
+            if (!detailCount)
+                advText(5, 52, "No paired nodes in NVS", COLOR_ORANGE);
+            String otaLine = nodeUpdate.failed ? String("OTA ") + nodeUpdate.completed + " OK / " +
+                                                     nodeUpdate.failed + " FAIL E" +
+                                                     nodeUpdate.error + " / U RETRY"
+                             : nodeUpdate.completed
+                                 ? String("OTA COMPLETE ") + nodeUpdate.completed + "/" +
+                                       nodeUpdate.total + " / U AGAIN"
+                                 : "U OTA /NODE-C5.BIN";
+            advText(5, 105, otaLine, COLOR_TEXT_MUTED);
+            const char *nodeMode = !nodes.configured          ? "NO PAIRING IN NVS"
+                                   : nodeAutoState.suppressed ? "AUTO OFF / ENTER ENABLE"
+                                   : nodes.online             ? "AUTO: NODE CONNECTED"
+                                   : nodeAutoState.probing    ? "AUTO: SEARCHING CH6"
+                                   : nodes.enabled            ? "CLUSTER WAITING"
+                                                              : "AUTO: SOLO / WATCHING";
+            advText(5, 121, nodeMode, COLOR_ORANGE);
+        }
+    } else if (activeScreen == SCREEN_GPS) {
+        bool hasPosition = gps.location.isValid();
+        uint32_t age = gps.location.age();
+        bool fix = gpsHasFreshFix();
+        String status = "WAITING FOR FIX";
+        if (fix)
+            status = "FIX / UTC VALID";
+        else if (hasPosition && age >= GPS_STALE_MS)
+            status = String("LAST FIX  ") + age / 1000 + "s ago";
+        else if (hasPosition)
+            status = "POSITION FIX / WAITING FOR UTC";
+        advText(5, 24, status, fix ? COLOR_GREEN : COLOR_ORANGE);
+        advText(5, 40, String("LAT ") + (hasPosition ? String(gps.location.lat(), 7) : "--"));
+        advText(5, 54, String("LON ") + (hasPosition ? String(gps.location.lng(), 7) : "--"));
+        String sats = gps.satellites.age() < GPS_STALE_MS ? String(satelliteCount()) : "--";
+        String hdop = gps.hdop.age() < GPS_STALE_MS ? String(gps.hdop.hdop(), 1) : "--";
+        advText(5, 68, String("SATS ") + sats + " HDOP " + hdop);
+        String stamp = "UTC ";
+        if (gps.date.age() < GPS_STALE_MS && gps.time.age() < GPS_STALE_MS)
+            appendTimestampUtc(stamp);
+        else
+            stamp += "--";
+        advText(5, 83, stamp);
+        advText(5, 99, String("UART ") + activeGpsBaud + " RX15");
+        advText(5, 118, String("Checksum errors ") + gps.failedChecksum(), COLOR_TEXT_MUTED);
+    } else if (activeScreen == SCREEN_STORAGE) {
+        loadStorageFileList();
+        if (storageIndexRunning || storageIndexStartPending)
+            advText(5, 23, "INDEXING...", COLOR_ORANGE);
+        else
+            advText(5, 23,
+                    sdReady ? String("Files ") + storageFileCount + "  " +
+                                  String((SD.totalBytes() - SD.usedBytes()) / 1048576) + " MB free"
+                            : "SD NOT MOUNTED",
+                    COLOR_CYAN);
+        for (size_t row = 0; row < 4 && storageTopIndex + row < storageFileCount; row++) {
+            size_t i = storageTopIndex + row;
+            if (i == storageSelectedIndex)
+                gfx->fillRect(2, 38 + row * 14, 236, 13, COLOR_BLUE);
+            advText(5, 41 + row * 14,
+                    storageFiles[i].name.substring(0, 25) +
+                        (storageFiles[i].uploaded ? " OK" : ""));
+        }
+        advText(5, 98, storageNotice.substring(0, 38), COLOR_ORANGE);
+        advText(5, 112, "ARROWS browse U upload D delete", COLOR_TEXT_MUTED);
+        advText(5, 125, "SHIFT+D all E eject ENTER confirm", COLOR_TEXT_MUTED);
+    } else if (activeScreen == SCREEN_UPLOADS) {
+        advText(5, 25, uploadStatusText.substring(0, 19),
+                uploadState == UPLOAD_ERROR ? COLOR_RED : COLOR_CYAN, 2);
+        advText(5, 51, String("Uploaded ") + uploadSuccessCount + " failed " + uploadFailCount);
+        gfx->fillRect(35, 66, 170, 25, COLOR_BLUE);
+        gfx->drawRect(35, 66, 170, 25, COLOR_CYAN);
+        advText(uploadRunning ? 80 : 90, 75, uploadRunning ? "UPLOADING..." : "UPLOAD ALL",
+                COLOR_WHITE);
+        advText(5, 101, "Verified TLS; CSV + MCL kept", COLOR_GREEN);
+        advText(5, 116, "ENTER/U upload all; S cancel", COLOR_TEXT_MUTED);
+    } else if (activeScreen == SCREEN_SETTINGS) {
+        const char *labels[] = {"WIFI",        "PASSWORD",  "THEME",       "LED",   "SAVER",
+                                "PICKUP WAKE", "MESH BEEP", "AXON DETECT", "CONFIG"};
+        for (uint8_t i = 0; i < SETTINGS_ROW_COUNT; ++i) {
+            int y = 18 + i * 10;
+            if (i == settingsSelection)
+                gfx->fillRect(2, y, 236, 9, COLOR_BLUE);
+            advText(5, y + 1, labels[i], i == settingsSelection ? COLOR_WHITE : COLOR_TEXT_MUTED);
+            String value;
+            if (i == SETTINGS_WIFI) {
+                value = settingsEditing && i == settingsSelection ? settingsEditValue + "_"
+                                                                  : settingsSsid;
+                if (!value.length())
+                    value = "(NOT SET)";
+            } else if (i == SETTINGS_PASSWORD) {
+                size_t length = settingsEditing && i == settingsSelection
+                                    ? settingsEditValue.length()
+                                    : settingsPassword.length();
+                for (size_t n = 0; n < min<size_t>(length, 18); ++n)
+                    value += '*';
+                if (settingsEditing && i == settingsSelection)
+                    value += '_';
+                if (!length)
+                    value = settingsEditing && i == settingsSelection ? "_" : "(OPEN)";
+            } else if (i == SETTINGS_THEME)
+                value = themeName();
+            else if (i == SETTINGS_LED)
+                value = ledModeName();
+            else if (i == SETTINGS_SAVER)
+                value = screenSaverName();
+            else if (i == SETTINGS_PICKUP_WAKE)
+                value = pickupWakeEnabled ? "ON" : "OFF";
+            else if (i == SETTINGS_MESH_BEEP)
+                value = meshMessageBeeps ? "ON" : "OFF";
+            else if (i == SETTINGS_AXON_DETECT)
+                value = axonDetectionEnabled ? "ON" : "OFF";
+            else
+                value = "SAVE / SHIFT LOAD";
+            advText(72, y + 1, value.substring(0, 27),
+                    i == settingsSelection ? COLOR_CYAN : COLOR_WHITE);
+        }
+        advText(5, 112, settingsNotice.substring(0, 38), COLOR_ORANGE);
+        advText(5, 125,
+                settingsEditing ? "SHIFT works  ENTER save  ` cancel"
+                                : "ARROWS choose  ENTER action",
+                COLOR_TEXT_MUTED);
+    } else if (activeScreen == SCREEN_MESH) {
+        char channelName[32] = {};
+        if (!meshRadioChannelName(meshSelectedChannel, channelName, sizeof(channelName))) {
+            meshSelectedChannel = 0;
+            meshRadioChannelName(meshSelectedChannel, channelName, sizeof(channelName));
+        }
+        advText(5, 22,
+                mesh.listening ? String(mesh.nodeName) + "  LORA ONLINE" : "LORA RADIO NOT READY",
+                mesh.listening ? COLOR_GREEN : COLOR_RED);
+        advText(5, 35, String("CH ") + channelName + "  RX " + mesh.messages + " TX " + mesh.sent,
+                COLOR_CYAN);
+        if (!meshChatRecentCount && !meshEditing) {
+            advText(5, 57, "No MeshCore messages received yet", COLOR_ORANGE);
+        }
+        if (meshEditing) {
+            String prompt = String(meshJoiningChannel ? "JOIN> " : "SEND> ") + meshDraft + "_";
+            for (size_t offset = 0, y = 49; offset < prompt.length() && y <= 104;
+                 offset += 39, y += 11) {
+                advText(5, y, prompt.substring(offset, offset + 39), COLOR_ORANGE);
+            }
+            advText(5, 123, meshJoiningChannel ? "ENTER join  ` cancel" : "ENTER send  ` cancel",
+                    COLOR_TEXT_MUTED);
+        } else {
+            bool currentEchoShown = false;
+            int y = 49;
+            for (uint8_t i = 0; i < meshChatRecentCount; i++) {
+                uint8_t heard = 0;
+                if (!currentEchoShown && meshChatRecent[i].outgoing &&
+                    meshRadioRepeatCount(meshChatRecent[i].timestamp, heard)) {
+                    meshChatRecent[i].repeatersHeard = heard;
+                    currentEchoShown = true;
+                }
+                String line = String(meshChatRecent[i].outgoing ? ">[" : "<[") +
+                              meshChatRecent[i].channel + "] " + meshChatRecent[i].text;
+                uint8_t lines = meshLineCount(line.length());
+                if (y + lines * 11 > 115)
+                    break;
+                for (size_t offset = 0; offset < line.length(); offset += 39, y += 11) {
+                    advText(5, y, line.substring(offset, offset + 39),
+                            meshChatRecent[i].outgoing ? COLOR_CYAN : COLOR_WHITE);
+                }
+                uint8_t repeaters = meshChatRecent[i].outgoing ? meshChatRecent[i].repeatersHeard
+                                                               : meshChatRecent[i].hops;
+                advText(12, y, String("REPEATERS HEARD ") + repeaters, COLOR_TEXT_MUTED);
+                y += 11;
+            }
+            String prompt = meshNotice.length() ? meshNotice : "LR channel  ENTER chat  # join";
+            advText(5, 123, prompt.substring(0, 39), COLOR_TEXT_MUTED);
+        }
+    } else if (activeScreen == SCREEN_TRIP_STATS) {
+        bool tripKnown = trip.active || trip.available;
+        uint32_t endedMs = trip.active ? millis() : trip.stoppedMs;
+        uint32_t duration =
+            trip.startedMs && endedMs >= trip.startedMs ? (endedMs - trip.startedMs) / 1000 : 0;
+        uint32_t ap = tripKnown ? totalApCount - trip.startAp : 0;
+        uint32_t bt = tripKnown ? totalBtCount - trip.startBt : 0;
+        uint32_t nodeRows = tripKnown ? nodes.saved - trip.startNodeRows : 0;
+        uint32_t meshRows = tripKnown ? mesh.logged - trip.startMeshRows : 0;
+        uint32_t duplicates = tripKnown
+                                  ? duplicateApCount + duplicateBtCount - trip.startDuplicates +
+                                        nodes.duplicates - trip.startNodeDuplicates
+                                  : 0;
+        uint32_t gpsPercent = trip.rows ? (trip.gpsRows * 100UL) / trip.rows : 0;
+        char clock[12];
+        snprintf(clock, sizeof(clock), "%02lu:%02lu:%02lu",
+                 static_cast<unsigned long>(duration / 3600),
+                 static_cast<unsigned long>((duration / 60) % 60),
+                 static_cast<unsigned long>(duration % 60));
+        advText(5, 22,
+                trip.active      ? "LIVE SESSION"
+                : trip.available ? "LAST SESSION RECEIPT"
+                                 : "NO SESSION YET",
+                trip.active ? COLOR_MAGENTA : COLOR_CYAN);
+        advText(5, 39, String(clock) + "   " + String(trip.distanceMeters / 1000.0, 2) + " km",
+                COLOR_WHITE, 2);
+        advText(5, 61, String("AP ") + ap + "   BT " + bt + "   NODE " + nodeRows, COLOR_AP_ACCENT);
+        advText(5, 76, String("MESH ") + meshRows + "   DUP " + duplicates, COLOR_BT_ACCENT);
+        advText(5, 91,
+                String("ROWS ") + trip.rows + "   GPS " + gpsPercent + "%   FILES " + trip.files,
+                gpsPercent == 100 || !trip.rows ? COLOR_GREEN : COLOR_ORANGE);
+        String fileName = trip.lastFile;
+        int slash = fileName.lastIndexOf('/');
+        if (slash >= 0)
+            fileName = fileName.substring(slash + 1);
+        advText(5, 107, trip.lastFile.length() ? String("SAVED ") + fileName : "SAVED: NO ROWS YET",
+                trip.lastFile.length() && !sdWriteError ? COLOR_GREEN : COLOR_ORANGE);
+        advText(5, 123, trip.active ? "P/SPACE stop   TAB next" : "ENTER home   R start again",
+                COLOR_TEXT_MUTED);
+    } else if (activeScreen == SCREEN_MODES) {
+        const char *labels[] = {"WARD DRIVE", "CAPTURE", "NODES", "AXON"};
+        String values[] = {wardriveStarted ? "RUNNING" : "STOPPED", captureModeName(captureMode),
+                           nodes.enabled ? "CLUSTER" : "SOLO", "OPEN"};
+        const uint16_t colors[] = {wardriveStarted ? COLOR_MAGENTA : COLOR_ORANGE, COLOR_AP_ACCENT,
+                                   nodes.enabled ? COLOR_GREEN : COLOR_CYAN, COLOR_ORANGE};
+        for (uint8_t i = 0; i < 4; i++) {
+            int y = 22 + i * 25;
+            bool selected = i == modesSelection;
+            gfx->fillRect(5, y, 230, 21, selected ? COLOR_BLUE : COLOR_TILE_BG);
+            gfx->drawRect(5, y, 230, 21, selected ? COLOR_CYAN : COLOR_TILE_EDGE);
+            advText(12, y + 7, labels[i], selected ? COLOR_WHITE : COLOR_TEXT_WARM);
+            advText(132, y + 7, values[i], colors[i]);
+        }
+        advText(5, 124, "ARROWS choose ENTER change OPT pages", COLOR_TEXT_MUTED);
+    } else if (activeScreen == SCREEN_AXON) {
+        const char *state = !axonDetectionEnabled             ? "OFF"
+                            : wardriveStarted                 ? "PAUSED: WARDRIVE"
+                            : nodes.enabled                   ? "PAUSED: NODES"
+                            : axonScanCycle || bleScanRunning ? "LISTENING"
+                                                              : "ARMED";
+        advText(5, 23, String(state) + "  PASSIVE / LOW DUTY",
+                !axonDetectionEnabled                ? COLOR_TEXT_MUTED
+                : !wardriveStarted && !nodes.enabled ? COLOR_GREEN
+                                                     : COLOR_ORANGE);
+        advText(5, 37, String("DETECTIONS ") + axonDetectionCount + "  SCANS " + axonScanCount,
+                COLOR_CYAN);
+        for (uint8_t i = 0; i < axonRecentCount; i++) {
+            int y = 52 + i * 23;
+            const AxonRecent &hit = axonRecent[i];
+            String name = hit.name[0] ? String(hit.name) : "AXON EQUIPMENT";
+            advText(5, y, name.substring(0, 18), COLOR_WHITE);
+            const char *confidence =
+                axonEvidenceCount(hit.evidence) > 1                              ? "STRONG"
+                : hit.evidence & (AXON_EVIDENCE_COMPANY | AXON_EVIDENCE_SERVICE) ? "LIKELY"
+                                                                                 : "POSSIBLE";
+            advText(116, y, String(hit.rssi) + "dB " + confidence,
+                    axonEvidenceCount(hit.evidence) > 1 ? COLOR_RED : COLOR_ORANGE);
+            advText(5, y + 11, String(hit.mac) + "  " + ((millis() - hit.seenMs) / 1000) + "s",
+                    COLOR_TEXT_MUTED);
+        }
+        if (!axonRecentCount)
+            advText(5, 70, "NO AXON-LIKE BLE SEEN", COLOR_TEXT_MUTED);
+        advText(5, 124, "IDLE only; model/recording unknown", COLOR_TEXT_MUTED);
+    }
+    gfx->fillRect(0, 133, 240, 2, COLOR_BLACK);
+    gfx->flush();
+}
+
+bool openLogFile() {
+    if (!SD.exists("/wardrive")) {
+        SD.mkdir("/wardrive");
+    }
+
+    uint16_t startOrdinal = activeLogFileOrdinal % 1000;
+    for (uint16_t attempt = 0; attempt < 1000; ++attempt) {
+        uint16_t i = (startOrdinal + attempt) % 1000;
+        char path[24];
+        snprintf(path, sizeof(path), "/wardrive/WD_%03d.CSV", i);
+        if (!SD.exists(path)) {
+            logFile = SD.open(path, FILE_WRITE);
+            if (!logFile) {
+                return false;
+            }
+
+            logPath = path;
+            activeLogFileOrdinal = (i + 1) % 1000;
+            activeLogCaptureMode = captureMode;
+            currentLogObservationCount = 0;
+            resetCaptureDedupe();
+            sdWriteBusy = true;
+            bool ok =
+                logFile.println("WigleWifi-1.6,appRelease=ADVWardriver,model=M5Stack Cardputer "
+                                "ADV,release=0.1,device=ADVWardriver,display=ST7789,board=ESP32-S3,"
+                                "brand=M5Stack,star=Sol,body=3,subBody=0") > 0;
+            ok = logFile.println(
+                     "MAC,SSID,AuthMode,FirstSeen,Channel,Frequency,RSSI,CurrentLatitude,"
+                     "CurrentLongitude,AltitudeMeters,AccuracyMeters,RCOIs,MfgrId,Type") > 0 &&
+                 ok;
+            logFile.flush();
+            sdWriteBusy = false;
+            sdWriteError = !ok;
+            logRowsSinceFlush = 0;
+            lastLogFlushMs = millis();
+            cachedLogStatsValid = false;
+            invalidateStorageList();
+            if (!ok) {
+                logFile.close();
+                return false;
+            }
+            return true;
+        }
+        if ((attempt & 0x0F) == 0x0F) {
+            feedGps();
+            updateDiscoLed();
+            delay(0);
+        }
+    }
+
+    return false;
+}
+
+bool ensureLogFile() {
+    if (logFile) {
+        return true;
+    }
+    if (!sdReady || SD.totalBytes() - SD.usedBytes() < 16 * 1024 * 1024) {
+        sdWriteError = true;
+        return false;
+    }
+
+    bool ok = openLogFile();
+    sdWriteError = !ok;
+    return ok;
+}
+
+bool verifyStorageReadWrite() {
+    if (!SD.exists("/wardrive") && !SD.mkdir("/wardrive")) {
+        Serial.println("SD VERIFY mkdir failed");
+        return false;
+    }
+    if (SD.exists(SD_TEST_PATH) && !SD.remove(SD_TEST_PATH)) {
+        Serial.printf("SD VERIFY stale cleanup failed path=%s\n", SD_TEST_PATH);
+        return false;
+    }
+    File file = SD.open(SD_TEST_PATH, FILE_WRITE);
+    if (!file) {
+        Serial.printf("SD VERIFY open-write failed path=%s errno=%d\n", SD_TEST_PATH, errno);
+        return false;
+    }
+    uint8_t block[512];
+    for (unsigned i = 0; i < sizeof(block); i++)
+        block[i] = (uint8_t)(i ^ (i >> 8) ^ 0xa5);
+    bool ok = true;
+    for (unsigned offset = 0; offset < 4096; offset += sizeof(block))
+        if (file.write(block, sizeof(block)) != sizeof(block)) {
+            ok = false;
+            break;
+        }
+    file.flush();
+    Serial.printf("SD VERIFY wrote=%lu ok=%u\n", (unsigned long)file.size(), ok);
+    file.close();
+    file = SD.open(SD_TEST_PATH, FILE_READ);
+    if (!file) {
+        SD.remove(SD_TEST_PATH);
+        Serial.println("SD VERIFY open-read failed");
+        return false;
+    }
+    unsigned verified = 0;
+    while (ok && verified < 4096) {
+        int n = file.read(block, sizeof(block));
+        if (n != sizeof(block)) {
+            Serial.printf("SD VERIFY short read=%d at=%u\n", n, verified);
+            ok = false;
+            break;
+        }
+        for (unsigned i = 0; i < sizeof(block); i++)
+            if (block[i] != (uint8_t)(i ^ (i >> 8) ^ 0xa5)) {
+                Serial.printf("SD VERIFY mismatch at=%u got=%u\n", verified + i, block[i]);
+                ok = false;
+                break;
+            }
+        verified += sizeof(block);
+    }
+    file.close();
+    bool removed = SD.remove(SD_TEST_PATH);
+    Serial.printf("SD VERIFY read=%u ok=%u cleanup=%u\n", verified, ok, removed);
+    return ok && verified == 4096 && removed;
+}
+
+void initStorage() {
+    meshRadioCloseLog();
+    bool resumeMeshRadio = meshRadioSuspend();
+    invalidateStorageList();
+    pinMode(PIN_SD_CS, OUTPUT);
+    digitalWrite(PIN_SD_CS, HIGH);
+    pinMode(PIN_LCD_CS, OUTPUT);
+    digitalWrite(PIN_LCD_CS, HIGH);
+    pinMode(PIN_SD_MISO, INPUT_PULLUP);
+    pinMode(PIN_SD_MOSI, OUTPUT);
+    pinMode(PIN_SD_SCLK, OUTPUT);
+
+    const uint32_t frequencies[] = {
+        SD_SPI_FREQUENCY_HZ, 2000000, 1000000, 500000, 400000, 250000,
+    };
+
+    sdReady = false;
+    sdInitFrequencyHz = 0;
+    SD.end();
+    sharedSpi.end();
+    delay(SD_POWER_SETTLE_MS);
+    for (uint32_t frequency : frequencies) {
+        for (uint8_t attempt = 1; attempt <= SD_INIT_ATTEMPTS_PER_SPEED; ++attempt) {
+            Serial.printf("SD init try sck=%d miso=%d mosi=%d cs=%d hz=%lu attempt=%u\n",
+                          PIN_SD_SCLK, PIN_SD_MISO, PIN_SD_MOSI, PIN_SD_CS,
+                          static_cast<unsigned long>(frequency), attempt);
+            sharedSpi.begin(PIN_SD_SCLK, PIN_SD_MISO, PIN_SD_MOSI, PIN_SD_CS);
+            digitalWrite(PIN_LCD_CS, HIGH);
+            digitalWrite(PIN_SD_CS, HIGH);
+            sharedSpi.beginTransaction(SPISettings(400000, MSBFIRST, SPI_MODE0));
+            for (uint8_t i = 0; i < 80; ++i) {
+                sharedSpi.transfer(0xFF);
+            }
+            sharedSpi.endTransaction();
+            delay(20);
+            sdReady = SD.begin(PIN_SD_CS, sharedSpi, frequency);
+            if (sdReady) {
+                if (verifyStorageReadWrite()) {
+                    sdInitFrequencyHz = frequency;
+                    break;
+                }
+                Serial.printf("SD init verify failed hz=%lu attempt=%u\n",
+                              static_cast<unsigned long>(frequency), attempt);
+            }
+            SD.end();
+            sharedSpi.end();
+            sdReady = false;
+            delay(140);
+        }
+        if (sdReady) {
+            break;
+        }
+    }
+
+    if (sdReady) {
+        if (!SD.exists("/wardrive")) {
+            SD.mkdir("/wardrive");
+        }
+        Serial.printf("SD init ok hz=%lu card_type=%u card_size=%llu total=%llu\n",
+                      static_cast<unsigned long>(sdInitFrequencyHz), SD.cardType(),
+                      static_cast<unsigned long long>(SD.cardSize()),
+                      static_cast<unsigned long long>(SD.totalBytes()));
+    } else {
+        Serial.println("SD init failed all speeds");
+    }
+    loadUiSettings();
+    invalidateStorageList();
+    meshRadioResume(resumeMeshRadio);
+}
+
+void initDisplay() {
+    setupBacklight();
+    bool displayOk = gfx->begin(20000000);
+    lcd->invertDisplay(false); // IPS=true makes this send INVON (library XOR convention).
+    dashboardFrameDrawn = false;
+    gfx->fillScreen(COLOR_BLACK);
+    Serial.printf("ADV display mode=0 clock=20MHz begin=%s backlight=%d\n",
+                  displayOk ? "ok" : "failed", digitalRead(PIN_LCD_BL));
+    drawBootScreen("CHECKING STORAGE");
+}
+
+void releaseUiFramebuffer() {
+    if (!uiCanvas) {
+        return;
+    }
+    gfx = lcd;
+    delete uiCanvas;
+    uiCanvas = nullptr;
+    dashboardFrameDrawn = false;
+    Serial.printf("UI framebuffer released heap=%lu largest=%lu\n",
+                  static_cast<unsigned long>(ESP.getFreeHeap()),
+                  static_cast<unsigned long>(ESP.getMaxAllocHeap()));
+}
+
+void restoreUiFramebuffer() {
+    if (uiCanvas) {
+        return;
+    }
+    uiCanvas = new (std::nothrow) Arduino_Canvas_Indexed(240, 135, lcd);
+    if (!uiCanvas || !uiCanvas->begin(GFX_SKIP_OUTPUT_BEGIN)) {
+        delete uiCanvas;
+        uiCanvas = nullptr;
+        gfx = lcd;
+        Serial.printf("UI framebuffer restore failed heap=%lu largest=%lu\n",
+                      static_cast<unsigned long>(ESP.getFreeHeap()),
+                      static_cast<unsigned long>(ESP.getMaxAllocHeap()));
+        return;
+    }
+    gfx = uiCanvas;
+    dashboardFrameDrawn = false;
+    invalidateUi();
+    Serial.printf("UI framebuffer restored heap=%lu largest=%lu\n",
+                  static_cast<unsigned long>(ESP.getFreeHeap()),
+                  static_cast<unsigned long>(ESP.getMaxAllocHeap()));
+}
+
+void feedGps() {
+    for (unsigned n = 0; n < 512 && gpsSerial.available(); n++) {
+        gps.encode(static_cast<char>(gpsSerial.read()));
+    }
+    static uint32_t lastMeshEpoch = 0;
+    uint32_t epoch = gpsEpochUtc();
+    if (epoch && epoch != lastMeshEpoch) {
+        lastMeshEpoch = epoch;
+        meshRadioSetUtc(epoch);
+    }
+}
+
+bool probeGpsBaud(uint32_t baud) {
+    TinyGPSPlus probeGps;
+    bool sawNmeaStart = false;
+    uint32_t startedMs = millis();
+
+    gpsSerial.end();
+    delay(50);
+    gpsSerial.begin(baud, SERIAL_8N1, PIN_GPS_RX, PIN_GPS_TX);
+
+    while (millis() - startedMs < GPS_BAUD_PROBE_MS) {
+        while (gpsSerial.available()) {
+            char c = static_cast<char>(gpsSerial.read());
+            if (c == '$') {
+                sawNmeaStart = true;
+            }
+            probeGps.encode(c);
+            if (sawNmeaStart && probeGps.passedChecksum() > 0) {
+                return true;
+            }
+        }
+        delay(1);
+    }
+
+    return false;
+}
+
+uint32_t detectGpsBaud() {
+    constexpr uint32_t baudRates[] = {115200, 9600, 38400};
+    for (uint32_t baud : baudRates) {
+        if (probeGpsBaud(baud)) {
+            return baud;
+        }
+    }
+
+    gpsSerial.end();
+    delay(50);
+    gpsSerial.begin(GPS_FALLBACK_BAUD, SERIAL_8N1, PIN_GPS_RX, PIN_GPS_TX);
+    return GPS_FALLBACK_BAUD;
+}
+
+void initGps() {
+    gpsSerial.setRxBufferSize(GPS_UART_RX_BUFFER_BYTES);
+    activeGpsBaud = detectGpsBaud();
+    gpsSerial.end();
+    delay(50);
+    gpsSerial.begin(activeGpsBaud, SERIAL_8N1, PIN_GPS_RX, PIN_GPS_TX);
+    gpsPortReady = true;
+    Serial.printf("GPS active baud=%lu rx_gpio=%d tx_gpio=%d\n",
+                  static_cast<unsigned long>(activeGpsBaud), PIN_GPS_RX, PIN_GPS_TX);
+}
+
+uint32_t wifiScanProtocolMask() {
+    uint32_t protocol = WIFI_PROTOCOL_11B | WIFI_PROTOCOL_11G | WIFI_PROTOCOL_11N;
+#if defined(WIFI_PROTOCOL_11AX) && SOC_WIFI_HE_SUPPORT
+    protocol |= WIFI_PROTOCOL_11AX;
+#endif
+    return protocol;
+}
+
+void applyWifiScannerMode() {
+    WiFi.setSleep(false);
+    esp_err_t psErr = esp_wifi_set_ps(WIFI_PS_NONE);
+    esp_err_t protocolErr = esp_wifi_set_protocol(WIFI_IF_STA, wifiScanProtocolMask());
+    esp_err_t bandwidthErr = esp_wifi_set_bandwidth(WIFI_IF_STA, WIFI_BW_HT20);
+    Serial.printf("WiFi scanner sta=11bgn%s ht20 ps=off protocol=%s bandwidth=%s ps=%s\n",
+#if defined(WIFI_PROTOCOL_11AX) && SOC_WIFI_HE_SUPPORT
+                  "ax",
+#else
+                  "",
+#endif
+                  esp_err_to_name(protocolErr), esp_err_to_name(bandwidthErr),
+                  esp_err_to_name(psErr));
+}
+
+void applyWifiCompatibilityMode() {
+    WiFi.setSleep(false);
+    esp_err_t psErr = esp_wifi_set_ps(WIFI_PS_NONE);
+    esp_err_t protocolErr = esp_wifi_set_protocol(
+        WIFI_IF_STA, WIFI_PROTOCOL_11B | WIFI_PROTOCOL_11G | WIFI_PROTOCOL_11N);
+    esp_err_t bandwidthErr = esp_wifi_set_bandwidth(WIFI_IF_STA, WIFI_BW_HT20);
+    Serial.printf("WiFi compat sta=11bgn ht20 ps=off protocol=%s bandwidth=%s ps=%s\n",
+                  esp_err_to_name(protocolErr), esp_err_to_name(bandwidthErr),
+                  esp_err_to_name(psErr));
+}
+
+const char *wifiReasonName(uint8_t reason) {
+    switch (reason) {
+    case WIFI_REASON_UNSPECIFIED:
+        return "UNSPECIFIED";
+    case WIFI_REASON_AUTH_EXPIRE:
+        return "AUTH_EXPIRE";
+    case WIFI_REASON_AUTH_LEAVE:
+        return "AUTH_LEAVE";
+    case WIFI_REASON_DISASSOC_DUE_TO_INACTIVITY:
+        return "DISASSOC_INACTIVITY";
+    case WIFI_REASON_ASSOC_TOOMANY:
+        return "ASSOC_TOOMANY";
+    case WIFI_REASON_CLASS2_FRAME_FROM_NONAUTH_STA:
+        return "NOT_AUTHED";
+    case WIFI_REASON_CLASS3_FRAME_FROM_NONASSOC_STA:
+        return "NOT_ASSOCED";
+    case WIFI_REASON_ASSOC_LEAVE:
+        return "ASSOC_LEAVE";
+    case WIFI_REASON_ASSOC_NOT_AUTHED:
+        return "ASSOC_NOT_AUTHED";
+    case WIFI_REASON_DISASSOC_PWRCAP_BAD:
+        return "PWRCAP_BAD";
+    case WIFI_REASON_DISASSOC_SUPCHAN_BAD:
+        return "SUPCHAN_BAD";
+    case WIFI_REASON_BSS_TRANSITION_DISASSOC:
+        return "BSS_TRANSITION";
+    case WIFI_REASON_IE_INVALID:
+        return "IE_INVALID";
+    case WIFI_REASON_MIC_FAILURE:
+        return "MIC_FAILURE";
+    case WIFI_REASON_4WAY_HANDSHAKE_TIMEOUT:
+        return "4WAY_HANDSHAKE_TIMEOUT";
+    case WIFI_REASON_GROUP_KEY_UPDATE_TIMEOUT:
+        return "GROUP_KEY_TIMEOUT";
+    case WIFI_REASON_IE_IN_4WAY_DIFFERS:
+        return "IE_4WAY_DIFFERS";
+    case WIFI_REASON_GROUP_CIPHER_INVALID:
+        return "GROUP_CIPHER_INVALID";
+    case WIFI_REASON_PAIRWISE_CIPHER_INVALID:
+        return "PAIRWISE_CIPHER_INVALID";
+    case WIFI_REASON_AKMP_INVALID:
+        return "AKMP_INVALID";
+    case WIFI_REASON_UNSUPP_RSN_IE_VERSION:
+        return "UNSUPP_RSN_IE_VERSION";
+    case WIFI_REASON_INVALID_RSN_IE_CAP:
+        return "INVALID_RSN_IE_CAP";
+    case WIFI_REASON_802_1X_AUTH_FAILED:
+        return "802_1X_AUTH_FAILED";
+    case WIFI_REASON_CIPHER_SUITE_REJECTED:
+        return "CIPHER_SUITE_REJECTED";
+    case WIFI_REASON_STA_LEAVING:
+        return "STA_LEAVING";
+    case WIFI_REASON_PEER_INITIATED:
+        return "PEER_INITIATED";
+    case WIFI_REASON_AP_INITIATED:
+        return "AP_INITIATED";
+    case WIFI_REASON_AP_TSF_RESET:
+        return "AP_TSF_RESET";
+    case WIFI_REASON_ROAMING:
+        return "ROAMING";
+    case WIFI_REASON_ASSOC_COMEBACK_TIME_TOO_LONG:
+        return "ASSOC_COMEBACK_TIME_TOO_LONG";
+    case WIFI_REASON_BEACON_TIMEOUT:
+        return "BEACON_TIMEOUT";
+    case WIFI_REASON_NO_AP_FOUND:
+        return "NO_AP_FOUND";
+    case WIFI_REASON_AUTH_FAIL:
+        return "AUTH_FAIL";
+    case WIFI_REASON_ASSOC_FAIL:
+        return "ASSOC_FAIL";
+    case WIFI_REASON_HANDSHAKE_TIMEOUT:
+        return "HANDSHAKE_TIMEOUT";
+    case WIFI_REASON_CONNECTION_FAIL:
+        return "CONNECTION_FAIL";
+    default:
+        return "UNKNOWN";
+    }
+}
+
+void clearWifiDisconnectReason() {
+    lastWifiDisconnectReason = 0;
+    lastWifiDisconnectMs = 0;
+    firstWifiJoinFailureReason = 0;
+    firstWifiJoinFailureMs = 0;
+    sawWifiDisconnect = false;
+}
+
+uint8_t meaningfulWifiFailureReason() {
+    if (firstWifiJoinFailureReason != 0) {
+        return firstWifiJoinFailureReason;
+    }
+    if (lastWifiDisconnectReason != WIFI_REASON_STA_LEAVING) {
+        return lastWifiDisconnectReason;
+    }
+    return lastWifiDisconnectReason;
+}
+
+void onWifiEvent(arduino_event_id_t event, arduino_event_info_t info) {
+    if (event == ARDUINO_EVENT_WIFI_STA_DISCONNECTED) {
+        lastWifiDisconnectReason = info.wifi_sta_disconnected.reason;
+        lastWifiDisconnectMs = millis();
+        sawWifiDisconnect = true;
+        if (wifiJoinActive && firstWifiJoinFailureReason == 0 &&
+            lastWifiDisconnectReason != WIFI_REASON_STA_LEAVING) {
+            firstWifiJoinFailureReason = lastWifiDisconnectReason;
+            firstWifiJoinFailureMs = lastWifiDisconnectMs;
+        }
+        Serial.printf("WiFi event=STA_DISCONNECTED reason=%u name=%s rssi=%d\n",
+                      lastWifiDisconnectReason, wifiReasonName(lastWifiDisconnectReason),
+                      WiFi.RSSI());
+    } else if (event == ARDUINO_EVENT_WIFI_STA_GOT_IP) {
+        wifiJoinActive = false;
+        Serial.printf("WiFi event=STA_GOT_IP ip=%s rssi=%d\n", WiFi.localIP().toString().c_str(),
+                      WiFi.RSSI());
+    }
+}
+
+void initWifiScanner() {
+    WiFi.persistent(false);
+    WiFi.mode(WIFI_STA);
+    applyWifiScannerMode();
+    WiFi.disconnect(false, true);
+    Serial.println("WiFi scanner ready mode=STA sleep=off");
+}
+
+void onBleScanComplete(BLEScanResults results) {
+    (void)results;
+    bleScanRunning = false;
+    lastBleScanFinishedMs = millis();
+    if (!bleScanCancelled) {
+        bleResultsReady = true;
+    }
+}
+
+void initBleScanner() {
+    if (bleReady && bleScan) {
+        return;
+    }
+
+    bleReady = BLEDevice::init("ADVWardriver");
+    if (!bleReady) {
+        Serial.println("BLE scanner init failed");
+        return;
+    }
+
+    bleScan = BLEDevice::getScan();
+    if (!bleScan) {
+        bleReady = false;
+        Serial.println("BLE scanner unavailable");
+        return;
+    }
+
+    bleScan->setActiveScan(BLE_ACTIVE_SCAN);
+    bleScan->setInterval(BLE_SCAN_INTERVAL_MS);
+    bleScan->setWindow(BLE_SCAN_WINDOW_MS);
+    bleLowDutyProfile = false;
+#if defined(CONFIG_NIMBLE_ENABLED)
+    bleScan->setDuplicateFilter(true);
+#endif
+    lastBleScanFinishedMs = millis();
+    Serial.printf("BLE scanner ready active=%s interval_ms=%u window_ms=%u duty=%u%%\n",
+                  BLE_ACTIVE_SCAN ? "yes" : "no", BLE_SCAN_INTERVAL_MS, BLE_SCAN_WINDOW_MS,
+                  static_cast<unsigned>((BLE_SCAN_WINDOW_MS * 100UL) / BLE_SCAN_INTERVAL_MS));
+}
+
+void configureBleScanner(bool lowDuty) {
+    if (!bleScan)
+        return;
+    if (bleLowDutyProfile == lowDuty)
+        return;
+    bleScan->setActiveScan(false);
+    bleScan->setInterval(lowDuty ? AXON_BLE_SCAN_INTERVAL_MS : BLE_SCAN_INTERVAL_MS);
+    bleScan->setWindow(lowDuty ? AXON_BLE_SCAN_WINDOW_MS : BLE_SCAN_WINDOW_MS);
+    bleLowDutyProfile = lowDuty;
+    Serial.printf("BLE profile=%s interval_ms=%u window_ms=%u\n", lowDuty ? "idle-axon" : "capture",
+                  lowDuty ? AXON_BLE_SCAN_INTERVAL_MS : BLE_SCAN_INTERVAL_MS,
+                  lowDuty ? AXON_BLE_SCAN_WINDOW_MS : BLE_SCAN_WINDOW_MS);
+}
+
+uint8_t classifyAxon(BLEAdvertisedDevice &device, const String &mac) {
+    uint8_t evidence = axonOui(mac.c_str()) ? AXON_EVIDENCE_OUI : AXON_EVIDENCE_NONE;
+    if (device.haveManufacturerData()) {
+        String data = device.getManufacturerData();
+        if (data.length() >= 2 && static_cast<uint8_t>(data[0]) == 0x4D &&
+            static_cast<uint8_t>(data[1]) == 0x03) {
+            evidence |= AXON_EVIDENCE_COMPANY;
+        }
+    }
+    for (uint16_t uuid : {0xFC81, 0xFE6B, 0xFE6C}) {
+        if (device.isAdvertisingService(BLEUUID(uuid))) {
+            evidence |= AXON_EVIDENCE_SERVICE;
+            break;
+        }
+        for (int i = 0; i < device.getServiceDataUUIDCount(); ++i) {
+            if (device.getServiceDataUUID(i).equals(BLEUUID(uuid))) {
+                evidence |= AXON_EVIDENCE_SERVICE;
+                break;
+            }
+        }
+    }
+    return evidence;
+}
+
+String axonEvidenceLabel(uint8_t evidence) {
+    String label;
+    if (evidence & AXON_EVIDENCE_COMPANY)
+        label += "CID";
+    if (evidence & AXON_EVIDENCE_SERVICE)
+        label += label.length() ? "+UUID" : "UUID";
+    if (evidence & AXON_EVIDENCE_OUI)
+        label += label.length() ? "+OUI" : "OUI";
+    return label;
+}
+
+void recordAxon(BLEAdvertisedDevice &device, const String &mac, uint8_t evidence) {
+    uint32_t now = millis();
+    int found = -1;
+    for (uint8_t i = 0; i < axonRecentCount; ++i) {
+        if (mac.equalsIgnoreCase(axonRecent[i].mac)) {
+            found = i;
+            break;
+        }
+    }
+    bool alert = found < 0 || now - axonRecent[found].seenMs >= AXON_REPEAT_ALERT_MS;
+    if (found < 0) {
+        for (int i = 2; i > 0; --i)
+            axonRecent[i] = axonRecent[i - 1];
+        found = 0;
+        axonRecent[0] = AxonRecent{};
+        if (axonRecentCount < 3)
+            ++axonRecentCount;
+    }
+    AxonRecent &hit = axonRecent[found];
+    mac.toCharArray(hit.mac, sizeof(hit.mac));
+    String name = device.haveName() ? device.getName() : "";
+    size_t out = 0;
+    for (size_t i = 0; i < name.length() && out < sizeof(hit.name) - 1; ++i) {
+        uint8_t c = static_cast<uint8_t>(name[i]);
+        hit.name[out++] = c >= 0x20 && c <= 0x7e ? static_cast<char>(c) : '?';
+    }
+    hit.name[out] = 0;
+    hit.rssi = device.haveRSSI() ? device.getRSSI() : -127;
+    hit.evidence |= evidence;
+    if (hit.hits < UINT16_MAX)
+        ++hit.hits;
+    hit.seenMs = now;
+    ++axonDetectionCount;
+    Serial.printf("AXON candidate mac=%s rssi=%d evidence=%s confidence=%s\n", hit.mac, hit.rssi,
+                  axonEvidenceLabel(hit.evidence).c_str(),
+                  axonEvidenceCount(hit.evidence) > 1                              ? "STRONG"
+                  : hit.evidence & (AXON_EVIDENCE_COMPANY | AXON_EVIDENCE_SERVICE) ? "LIKELY"
+                                                                                   : "POSSIBLE");
+    if (alert)
+        beepShortChirp();
+}
+
+void resetBleResultWork() {
+    blePendingResults = nullptr;
+    blePendingResultIndex = 0;
+    blePendingNewCount = 0;
+    bleResultProcessingStartedMs = 0;
+    bleResultsProcessing = false;
+}
+
+void resetWifiResultWork() {
+    wifiResultsProcessing = false;
+    wifiPendingNetworkCount = 0;
+    wifiPendingResultIndex = 0;
+    wifiPendingChannel = 0;
+    wifiPendingNewCount = 0;
+}
+
+void shutdownBleScanner() {
+    if (!bleReady && !BLEDevice::getInitialized()) {
+        bleScan = nullptr;
+        bleScanRunning = false;
+        bleResultsReady = false;
+        resetBleResultWork();
+        bleLowDutyProfile = false;
+        axonScanCycle = false;
+        return;
+    }
+
+    bleScanCancelled = true;
+    if (bleScan && bleScan->isScanning()) {
+        bleScan->stop();
+    }
+    bleScanRunning = false;
+    bleResultsReady = false;
+    resetBleResultWork();
+    if (bleScan) {
+        bleScan->clearResults();
+    }
+    BLEDevice::deinit(false);
+    bleScan = nullptr;
+    bleReady = false;
+    bleLowDutyProfile = false;
+    axonScanCycle = false;
+    Serial.println("BLE scanner released");
+}
+
+void stopCaptureScan() {
+    if (scanRunning || WiFi.scanComplete() == WIFI_SCAN_RUNNING) {
+        esp_wifi_scan_stop();
+    }
+    WiFi.scanDelete();
+    scanRunning = false;
+    lastScanStartedMs = 0;
+    currentScanChannel = 0;
+    resetWifiResultWork();
+    advNodesReturnHome();
+
+    bleScanCancelled = true;
+    if (bleScan && bleScan->isScanning()) {
+        bleScan->stop();
+    }
+    bleScanRunning = false;
+    bleResultsReady = false;
+    axonScanCycle = false;
+    resetBleResultWork();
+    if (bleScan) {
+        bleScan->clearResults();
+    }
+}
+
+void restoreCaptureRadio() {
+    if (captureMode == CAPTURE_AP) {
+        shutdownBleScanner();
+        initWifiScanner();
+        return;
+    }
+
+    WiFi.disconnect(false, true);
+    WiFi.mode(WIFI_OFF);
+    initBleScanner();
+    configureBleScanner(false);
+}
+
+void setCaptureMode(CaptureMode mode) {
+    if (mode != captureMode && !uploadRunning && !uploadMode)
+        advNodesSet(false);
+    if (mode == captureMode || uploadRunning || uploadMode) {
+        return;
+    }
+
+    CaptureMode previousMode = captureMode;
+    stopCaptureScan();
+    if (logFile) {
+        finalizeActiveLogFile();
+    }
+
+    captureMode = mode;
+    captureChannelPlanIndex = 0;
+    latestNetworkCount = 0;
+    latestBleDeviceCount = 0;
+    lastScanFinishedMs = millis();
+    lastBleScanFinishedMs = millis();
+    restoreCaptureRadio();
+    invalidateUi();
+    Serial.printf("Capture mode changed from=%s to=%s wardrive=%s\n", captureModeName(previousMode),
+                  captureModeName(captureMode), wardriveStarted ? "running" : "armed");
+    refreshUi(true);
+}
+
+void toggleCaptureMode() {
+    setCaptureMode(captureMode == CAPTURE_AP ? CAPTURE_BT : CAPTURE_AP);
+}
+
+bool toggleNodeMode() {
+    auto nodes = advNodesStatus();
+    nodeAutoState.probing = false;
+    if (nodes.enabled) {
+        nodeAutoState.suppressed = true;
+        return advNodesSet(false);
+    }
+    nodeAutoState.suppressed = false;
+    stopCaptureScan();
+    shutdownBleScanner();
+    initWifiScanner();
+    return advNodesSet(true);
+}
+
+void serviceNodeAutoDetect() {
+    if (advNodesUpdateStatus().active)
+        return;
+    auto before = advNodesStatus();
+    bool allowed =
+        wardriveStarted && captureMode == CAPTURE_AP && !uploadMode && !uploadRunning && sdReady;
+    bool wasProbing = nodeAutoState.probing;
+    node_auto_action action =
+        node_auto_step(&nodeAutoState, millis(), allowed, before.configured, before.enabled,
+                       before.online, NODE_AUTO_PROBE_MS, NODE_AUTO_RETRY_MS);
+    if (action == NODE_AUTO_START) {
+        stopCaptureScan();
+        shutdownBleScanner();
+        initWifiScanner();
+        if (!advNodesSet(true)) {
+            nodeAutoState.probing = false;
+            nodeAutoState.next_ms = millis() + NODE_AUTO_RETRY_MS;
+            Serial.println("Node auto-detect start failed; staying solo");
+        } else {
+            Serial.println("Node auto-detect probing paired peers on channel 6");
+        }
+    } else if (action == NODE_AUTO_STOP) {
+        advNodesSet(false);
+        Serial.println("Node auto-detect found no paired peer; resumed solo scan");
+    } else if (wasProbing && !nodeAutoState.probing && before.online) {
+        Serial.printf("Node auto-detect connected online=%u/%u\n", before.online,
+                      before.configured);
+    }
+}
+
+void serviceNodeDisconnectAlert() {
+    static uint8_t previousOnline = 0;
+    auto nodes = advNodesStatus();
+    bool alert =
+        ui_node_disconnect_alert(wardriveStarted, nodes.enabled, previousOnline, nodes.online);
+    previousOnline = nodes.enabled ? nodes.online : 0;
+    if (!alert)
+        return;
+    Serial.println("Node cluster disconnected while wardrive active");
+    beepNodeDisconnect();
+}
+
+void startScan() {
+    auto nodes = advNodesStatus();
+    if (advNodesUpdateStatus().active)
+        return;
+    if (captureMode != CAPTURE_AP || !wardriveStarted || uploadMode || scanRunning ||
+        wifiResultsProcessing) {
+        return;
+    }
+
+    uint32_t clusterEpoch = UINT32_MAX;
+    if (nodes.enabled) {
+        clusterEpoch = static_cast<uint32_t>(esp_timer_get_time() / 2000000);
+        if (clusterEpoch == lastClusterScanEpoch || !advNodesCanScan(WIFI_MAX_MS_PER_CHANNEL))
+            return;
+    }
+
+    if (!nodes.enabled)
+        WiFi.mode(WIFI_STA);
+    currentScanChannel = CAPTURE_CHANNEL_PLAN[captureChannelPlanIndex];
+    int16_t result = WiFi.scanNetworks(true, true, WIFI_PASSIVE_SCAN, WIFI_MAX_MS_PER_CHANNEL,
+                                       currentScanChannel);
+    scanRunning = result == WIFI_SCAN_RUNNING;
+    if (scanRunning) {
+        if (nodes.enabled)
+            lastClusterScanEpoch = clusterEpoch;
+        lastScanStartedMs = millis();
+        captureChannelPlanIndex = (captureChannelPlanIndex + 1) %
+                                  (sizeof(CAPTURE_CHANNEL_PLAN) / sizeof(CAPTURE_CHANNEL_PLAN[0]));
+        if (scanCount % 10 == 0) {
+            Serial.printf("WiFi scan started channel=%u\n", currentScanChannel);
+        }
+    } else {
+        ++scanStartFailureCount;
+        Serial.printf("WiFi scan start result=%d channel=%u failures=%lu\n", result,
+                      currentScanChannel, static_cast<unsigned long>(scanStartFailureCount));
+        if (result >= 0) {
+            if (nodes.enabled)
+                lastClusterScanEpoch = clusterEpoch;
+            handleScanResults(result);
+        }
+    }
+}
+
+void startBleScan() {
+    if (captureMode != CAPTURE_BT || !wardriveStarted || uploadMode || !bleReady || !bleScan ||
+        bleScanRunning || bleResultsReady || bleResultsProcessing || bleScan->isScanning()) {
+        return;
+    }
+
+    axonScanCycle = false;
+    configureBleScanner(false);
+    bleScanCancelled = false;
+    bleScan->clearResults();
+    lastBleScanStartedMs = millis();
+    bleScanRunning = bleScan->start(BLE_SCAN_DURATION_SECONDS, onBleScanComplete, false);
+    if (!bleScanRunning) {
+        ++bleScanStartFailureCount;
+        lastBleScanFinishedMs = millis();
+        Serial.printf("BLE scan start failed failures=%lu\n",
+                      static_cast<unsigned long>(bleScanStartFailureCount));
+    } else if (bleScanCount % 5 == 0) {
+        Serial.printf("BLE scan started duration_s=%lu\n",
+                      static_cast<unsigned long>(BLE_SCAN_DURATION_SECONDS));
+    }
+}
+
+bool idleAxonAllowed() {
+    auto nodes = advNodesStatus();
+    return captureMode == CAPTURE_AP &&
+           ui_axon_idle_allowed(axonDetectionEnabled, wardriveStarted, nodes.enabled,
+                                uploadMode || uploadRunning || advNodesUpdateStatus().active);
+}
+
+void serviceAxonDetector() {
+    bool allowed = idleAxonAllowed();
+    if (!allowed) {
+        if (captureMode == CAPTURE_AP && bleReady)
+            shutdownBleScanner();
+        return;
+    }
+
+    if (!bleReady || !bleScan) {
+        initBleScanner();
+        if (!bleReady || !bleScan)
+            return;
+        configureBleScanner(true);
+        lastAxonScanFinishedMs = millis();
+    }
+
+    serviceBleResults();
+    serviceBleWatchdog();
+    if (bleScanRunning || bleResultsReady || bleResultsProcessing ||
+        millis() - lastAxonScanFinishedMs < AXON_BLE_SCAN_PERIOD_MS)
+        return;
+
+    configureBleScanner(true);
+    bleScanCancelled = false;
+    bleScan->clearResults();
+    axonScanCycle = true;
+    lastBleScanStartedMs = millis();
+    bleScanRunning = bleScan->start(AXON_BLE_SCAN_DURATION_SECONDS, onBleScanComplete, false);
+    if (!bleScanRunning) {
+        axonScanCycle = false;
+        ++bleScanStartFailureCount;
+        lastAxonScanFinishedMs = lastBleScanFinishedMs = millis();
+        Serial.printf("AXON BLE scan start failed failures=%lu\n",
+                      static_cast<unsigned long>(bleScanStartFailureCount));
+    }
+}
+
+void serviceBleWatchdog() {
+    if (!bleScanRunning || !bleScan || millis() - lastBleScanStartedMs < BLE_SCAN_WATCHDOG_MS) {
+        return;
+    }
+
+    ++bleScanTimeoutCount;
+    Serial.printf("BLE scan watchdog timeout count=%lu\n",
+                  static_cast<unsigned long>(bleScanTimeoutCount));
+    if (bleScan->isScanning()) {
+        bleScan->stop();
+    }
+    bleScanRunning = false;
+    bleResultsReady = true;
+    lastBleScanFinishedMs = millis();
+}
+
+void startWardrive() {
+    if (wardriveStarted) {
+        return;
+    }
+    wardriveManualPaused = false;
+    serialDumpLockout = false;
+    if (!sdReady)
+        initStorage();
+    if (!ui_capture_start_allowed(uploadRunning || uploadMode || advNodesUpdateStatus().active)) {
+        Serial.println("Wardrive start refused: busy");
+        refreshUi(true);
+        return;
+    }
+
+    nodeDrive = esp_random();
+    wardriveStarted = true;
+    auto nodes = advNodesStatus();
+    auto mesh = meshRadioStatus();
+    trip = TripStats{};
+    trip.active = true;
+    trip.startedMs = millis();
+    trip.startAp = totalApCount;
+    trip.startBt = totalBtCount;
+    trip.startNodeRows = nodes.saved;
+    trip.startNodeDuplicates = nodes.duplicates;
+    trip.startMeshRows = mesh.logged;
+    trip.startDuplicates = duplicateApCount + duplicateBtCount;
+    captureChannelPlanIndex = 0;
+    meshRadioResume(true);
+    Serial.printf("Wardrive started mode=%s gps_fix=%s sats=%d log=deferred_until_first_row\n",
+                  captureModeName(captureMode), gpsHasFreshFix() ? "yes" : "no", satelliteCount());
+    refreshUi(true);
+}
+
+void stopWardrive(bool manual) {
+    if (!wardriveStarted && manual) {
+        wardriveManualPaused = true;
+        meshRadioCloseLog();
+        refreshUi(true);
+        return;
+    }
+
+    wardriveStarted = false;
+    wardriveManualPaused = manual;
+    stopCaptureScan();
+    if (logFile) {
+        finalizeActiveLogFile();
+    }
+    meshRadioCloseLog();
+    trip.stoppedMs = millis();
+    trip.active = false;
+    trip.available = true;
+    Serial.printf("Wardrive stopped manual=%s log=%s observations=%lu\n", manual ? "yes" : "no",
+                  logPath.length() ? logPath.c_str() : "none",
+                  static_cast<unsigned long>(observationCount));
+    setScreen(SCREEN_TRIP_STATS);
+    refreshUi(true);
+}
+
+struct AdvFix {
+    uint32_t seenMs;
+    bool valid, altitudeValid;
+    double lat, lon, altitude;
+    char utc[24];
+};
+constexpr unsigned GPS_TRACK_POINTS = 360;
+constexpr uint32_t GPS_TRACK_SAMPLE_MS = 1000;
+constexpr uint32_t GPS_TRACK_RETENTION_MS = 300000;
+constexpr uint32_t GPS_INTERPOLATION_FLAG_MS = 2000;
+AdvFix fixes[GPS_TRACK_POINTS];
+unsigned fixNext;
+unsigned fixCount;
+const AdvFix *nodeFix = nullptr;
+AdvFix currentFix() {
+    AdvFix f = {};
+    f.seenMs = millis();
+    f.valid = gpsHasFreshFix();
+    f.lat = gps.location.lat();
+    f.lon = gps.location.lng();
+    f.altitude = gps.altitude.meters();
+    f.altitudeValid = gps.altitude.isValid() && gps.altitude.age() < GPS_STALE_MS;
+    if (f.valid) {
+        String stamp;
+        appendTimestampUtc(stamp);
+        stamp.toCharArray(f.utc, sizeof(f.utc));
+    }
+    return f;
+}
+
+void serviceMeshRadio() {
+    MeshRadioPacket packet = {};
+    bool receivedPacket = meshRadioPoll(packet);
+    MeshRadioMessage message = {};
+    while (meshRadioMessagePoll(message)) {
+        if (!message.outgoing && meshMessageBeeps)
+            beepShortChirp();
+        meshChatRecent[2] = meshChatRecent[1];
+        meshChatRecent[1] = meshChatRecent[0];
+        MeshChatRecent &recent = meshChatRecent[0];
+        memset(&recent, 0, sizeof(recent));
+        strncpy(recent.text, message.text, sizeof(recent.text) - 1);
+        strncpy(recent.channel, message.channel, sizeof(recent.channel) - 1);
+        recent.timestamp = message.timestamp;
+        recent.hops = message.hops;
+        recent.repeatersHeard = message.outgoing ? 0 : message.hops;
+        recent.channelIndex = message.channelIndex;
+        recent.outgoing = message.outgoing;
+        if (meshChatRecentCount < 3)
+            ++meshChatRecentCount;
+    }
+    if (!receivedPacket) {
+        meshRadioFlush(false);
+        return;
+    }
+    if (packet.isAdvert) {
+        meshRecent[2] = meshRecent[1];
+        meshRecent[1] = meshRecent[0];
+        MeshRecent &recent = meshRecent[0];
+        snprintf(recent.id, sizeof(recent.id), "%02x%02x%02x%02x", packet.advert.public_key[0],
+                 packet.advert.public_key[1], packet.advert.public_key[2],
+                 packet.advert.public_key[3]);
+        const char *name = packet.advert.name[0] ? packet.advert.name : recent.id;
+        size_t n = 0;
+        for (; name[n] && n < sizeof(recent.name) - 1; n++) {
+            uint8_t c = static_cast<uint8_t>(name[n]);
+            recent.name[n] = (c >= 0x20 && c <= 0x7e) ? static_cast<char>(c) : '?';
+        }
+        recent.name[n] = 0;
+        recent.role = "?CRMS"[packet.advert.role];
+        recent.rssi = static_cast<int16_t>(packet.rssi);
+        recent.snr = packet.snr;
+        recent.hops = packet.advert.path_hops;
+        recent.wdgEligible = packet.wdgEligible;
+        recent.seenMs = millis();
+        if (meshRecentCount < 3)
+            ++meshRecentCount;
+    }
+    if (!wardriveStarted || !sdReady || !packet.isAdvert)
+        return;
+    AdvFix fix = currentFix();
+    String stamp;
+    appendTimestampUtc(stamp);
+    if (!meshRadioLog(packet, stamp.c_str(), fix.valid, fix.lat, fix.lon)) {
+        Serial.println("MeshCore advert received but SD log write failed");
+    }
+}
+void rememberFix() {
+    static uint32_t last;
+    if (millis() - last < GPS_TRACK_SAMPLE_MS)
+        return;
+    last = millis();
+    fixes[fixNext] = currentFix();
+    fixNext = (fixNext + 1) % GPS_TRACK_POINTS;
+    if (fixCount < GPS_TRACK_POINTS)
+        ++fixCount;
+    updateTripTrack();
+}
+
+bool fixForObservation(uint32_t seenMs, AdvFix &result, bool &interpolated) {
+    const AdvFix *before = nullptr;
+    const AdvFix *after = nullptr;
+    const AdvFix *nearest = nullptr;
+    uint32_t nearestDistance = UINT32_MAX;
+    for (unsigned i = 0; i < fixCount; ++i) {
+        const AdvFix &fix = fixes[i];
+        if (!fix.valid)
+            continue;
+        int32_t delta = static_cast<int32_t>(fix.seenMs - seenMs);
+        uint32_t distance = delta < 0 ? static_cast<uint32_t>(-static_cast<int64_t>(delta))
+                                      : static_cast<uint32_t>(delta);
+        if (distance < nearestDistance) {
+            nearest = &fix;
+            nearestDistance = distance;
+        }
+        if (delta <= 0 && (!before || static_cast<int32_t>(fix.seenMs - before->seenMs) > 0)) {
+            before = &fix;
+        }
+        if (delta >= 0 && (!after || static_cast<int32_t>(after->seenMs - fix.seenMs) > 0)) {
+            after = &fix;
+        }
+    }
+    if (!nearest || nearestDistance > GPS_TRACK_RETENTION_MS)
+        return false;
+    result = *nearest;
+    interpolated = nearestDistance > GPS_INTERPOLATION_FLAG_MS;
+    if (before && after && before != after) {
+        uint32_t span = after->seenMs - before->seenMs;
+        uint32_t elapsed = seenMs - before->seenMs;
+        if (span && elapsed <= span) {
+            double ratio = static_cast<double>(elapsed) / static_cast<double>(span);
+            result.lat = before->lat + (after->lat - before->lat) * ratio;
+            result.lon = before->lon + (after->lon - before->lon) * ratio;
+            if (before->altitudeValid && after->altitudeValid) {
+                result.altitude = before->altitude + (after->altitude - before->altitude) * ratio;
+                result.altitudeValid = true;
+            }
+        }
+    }
+    return true;
+}
+
+void updateTripTrack() {
+    uint32_t now = millis();
+    if (!trip.active || !gpsHasFreshFix() || now - trip.lastTrackMs < 1000)
+        return;
+    trip.lastTrackMs = now;
+    double latitude = gps.location.lat();
+    double longitude = gps.location.lng();
+    if (trip.hasTrackPoint) {
+        double moved = TinyGPSPlus::distanceBetween(trip.lastLatitude, trip.lastLongitude, latitude,
+                                                    longitude);
+        if (moved >= 2.0 && moved <= 250.0)
+            trip.distanceMeters += moved;
+    }
+    trip.lastLatitude = latitude;
+    trip.lastLongitude = longitude;
+    trip.hasTrackPoint = true;
+}
+
+void formatWifiRow(const char *ssid, size_t ssidLength, const uint8_t *bssid,
+                   wifi_auth_mode_t authMode, int32_t channel, int32_t rssi, const AdvFix &fix,
+                   String &row, const char *type) {
+    char mac[18];
+    snprintf(mac, sizeof(mac), "%02X:%02X:%02X:%02X:%02X:%02X", bssid[0], bssid[1], bssid[2],
+             bssid[3], bssid[4], bssid[5]);
+    row.remove(0);
+    row.reserve(256);
+    row += mac;
+    row += ',';
+    appendCsvEscapedSanitized(row, ssid, ssidLength, 32);
+    row += ',';
+    row += wigleAuthMode(authMode);
+    row += ',';
+    row += fix.utc;
+    row += ',';
+    row += channel;
+    row += ',';
+    row += wifiFrequencyMhz(channel);
+    row += ',';
+    row += rssi;
+    row += ',';
+
+    if (fix.valid) {
+        char number[24];
+        snprintf(number, sizeof(number), "%.7f", fix.lat);
+        row += number;
+        row += ',';
+        snprintf(number, sizeof(number), "%.7f", fix.lon);
+        row += number;
+        row += ',';
+        if (fix.altitudeValid) {
+            snprintf(number, sizeof(number), "%.1f", fix.altitude);
+            row += number;
+        }
+        row += ',';
+        // HDOP is not horizontal accuracy in metres. Leave accuracy unavailable.
+    } else {
+        row += ",,,";
+    }
+    row += ",,,";
+    row += type;
+    row += "\r\n";
+}
+
+bool writeObservation(const char *ssid, size_t ssidLength, const uint8_t *bssid,
+                      wifi_auth_mode_t authMode, int32_t channel, int32_t rssi) {
+    AdvFix fix = nodeFix ? *nodeFix : currentFix();
+    if (!fix.valid) {
+        return false;
+    }
+    if (logFile && currentLogObservationCount >= LOG_ROLLOVER_COUNT) {
+        Serial.printf("Log rollover mode=%s rows=%lu\n", captureModeName(activeLogCaptureMode),
+                      static_cast<unsigned long>(currentLogObservationCount));
+        finalizeActiveLogFile();
+    }
+    if (!ensureLogFile()) {
+        return false;
+    }
+
+    String &row = captureRowBuffer;
+    formatWifiRow(ssid, ssidLength, bssid, authMode, channel, rssi, fix, row, "WIFI");
+    sdWriteBusy = true;
+    size_t written = logFile.print(row);
+    sdWriteBusy = false;
+    sdWriteError = written != row.length();
+    if (sdWriteError) {
+        Serial.printf("CSV short write wanted=%u wrote=%u\n",
+                      static_cast<unsigned int>(row.length()), static_cast<unsigned int>(written));
+        return false;
+    }
+
+    ++observationCount;
+    ++currentLogObservationCount;
+    if (trip.active) {
+        ++trip.rows;
+        if (fix.valid)
+            ++trip.gpsRows;
+    }
+    ++logRowsSinceFlush;
+    cachedLogStatsValid = false;
+    return true;
+}
+
+static size_t signatureSlot(uint32_t hash) {
+    size_t slot = hash % CAPTURE_SIGNATURE_SLOTS;
+    for (size_t probes = 0; probes < CAPTURE_SIGNATURE_SLOTS; ++probes) {
+        if (!seenCaptureHashes[slot] || seenCaptureHashes[slot] == hash)
+            return slot;
+        slot = (slot + 1) % CAPTURE_SIGNATURE_SLOTS;
+    }
+    return CAPTURE_SIGNATURE_SLOTS;
+}
+void prepareNodeWrite(NodeWrite &j, const cl_observation &o, bool capture) {
+    memcpy(j.bssid, o.bssid, 6);
+    j.drive = nodeDrive;
+    if (!sdReady) {
+        j.result = CL_SD_ERROR;
+        return;
+    }
+    if (!capture) {
+        j.result = CL_INACTIVE;
+        return;
+    }
+    size_t slot = signatureSlot(apSignature(o.bssid));
+    if (slot < CAPTURE_SIGNATURE_SLOTS && (durableSignatures[slot / 8] & (1u << (slot % 8)))) {
+        j.result = CL_DUPLICATE;
+        return;
+    }
+    AdvFix best{};
+    if (!fixForObservation(o.seen_ms, best, j.interpolated)) {
+        j.result = CL_NO_POSITION;
+        return;
+    }
+    String row;
+    formatWifiRow(o.ssid, o.ssid_len, o.bssid, (wifi_auth_mode_t)o.auth, o.channel, o.rssi, best,
+                  row, "WIFI");
+    if (row.length() >= sizeof(j.row)) {
+        j.result = CL_SD_ERROR;
+        return;
+    }
+    row.toCharArray(j.row, sizeof(j.row));
+    j.result = CL_QUEUED;
+}
+void countNodeWrite(const NodeWrite &j) {
+    if (j.drive != nodeDrive || j.result != CL_SAVED)
+        return;
+    uint32_t hash = apSignature(j.bssid);
+    size_t slot = signatureSlot(hash);
+    if (slot < CAPTURE_SIGNATURE_SLOTS) {
+        seenCaptureHashes[slot] = hash;
+        durableSignatures[slot / 8] |= 1u << (slot % 8);
+    }
+    ++totalApCount;
+    if (j.interpolated)
+        ++interpolatedNodeRows;
+    ++observationCount;
+    if (trip.active) {
+        ++trip.rows;
+        ++trip.gpsRows;
+    }
+    cachedLogStatsValid = false;
+}
+bool advLogNode(const cl_observation &o) {
+    if (!wardriveStarted || captureMode != CAPTURE_AP)
+        return false;
+    AdvFix best{};
+    bool interpolated = false;
+    if (!fixForObservation(o.seen_ms, best, interpolated))
+        return false;
+    (void)interpolated;
+    uint32_t signature = apSignature(o.bssid);
+    if (signatureKnown(seenCaptureHashes, CAPTURE_SIGNATURE_SLOTS, signature))
+        return false;
+    nodeFix = &best;
+    bool saved = writeObservation(o.ssid, o.ssid_len, o.bssid,
+                                  static_cast<wifi_auth_mode_t>(o.auth), o.channel, o.rssi);
+    nodeFix = nullptr;
+    if (saved) {
+        commitSignature(seenCaptureHashes, CAPTURE_SIGNATURE_SLOTS, signature);
+        totalApCount++;
+    }
+    return saved;
+}
+
+bool writeBleObservation(BLEAdvertisedDevice &device, const String &mac) {
+    if (REQUIRE_GPS_FIX_TO_LOG && !gpsHasFreshFix()) {
+        return false;
+    }
+    if (logFile && currentLogObservationCount >= LOG_ROLLOVER_COUNT) {
+        Serial.printf("Log rollover mode=%s rows=%lu\n", captureModeName(activeLogCaptureMode),
+                      static_cast<unsigned long>(currentLogObservationCount));
+        finalizeActiveLogFile();
+    }
+    if (!ensureLogFile()) {
+        return false;
+    }
+
+    String &row = captureRowBuffer;
+    row.remove(0);
+    row.reserve(256);
+    row += mac;
+    row += ',';
+    if (device.haveName()) {
+        appendCsvEscapedSanitized(row, device.getName(), 48);
+    }
+    row += ",[BLE],";
+    appendTimestampUtc(row);
+    row += ",0,0,";
+    row += (device.haveRSSI() ? device.getRSSI() : 0);
+    row += ',';
+
+    if (gpsHasFreshFix()) {
+        char number[24];
+        snprintf(number, sizeof(number), "%.7f", gps.location.lat());
+        row += number;
+        row += ',';
+        snprintf(number, sizeof(number), "%.7f", gps.location.lng());
+        row += number;
+        row += ',';
+        if (gps.altitude.isValid()) {
+            snprintf(number, sizeof(number), "%.1f", gps.altitude.meters());
+            row += number;
+        }
+        row += ',';
+        // HDOP is not horizontal accuracy in metres. Leave accuracy unavailable.
+    } else {
+        row += ",,,";
+    }
+    row += ",,,BLE\r\n";
+
+    sdWriteBusy = true;
+    size_t written = logFile.print(row);
+    sdWriteBusy = false;
+    sdWriteError = written != row.length();
+    if (sdWriteError) {
+        Serial.printf("BLE CSV short write wanted=%u wrote=%u\n",
+                      static_cast<unsigned int>(row.length()), static_cast<unsigned int>(written));
+        return false;
+    }
+
+    ++observationCount;
+    ++currentLogObservationCount;
+    if (trip.active) {
+        ++trip.rows;
+        if (gpsHasFreshFix())
+            ++trip.gpsRows;
+    }
+    ++logRowsSinceFlush;
+    cachedLogStatsValid = false;
+    return true;
+}
+
+void flushLogIfDue(bool force) {
+    if (!logFile || logRowsSinceFlush == 0) {
+        return;
+    }
+
+    uint32_t now = millis();
+    bool rowsDue = logRowsSinceFlush >= LOG_FLUSH_ROW_BATCH;
+    bool timeDue = now - lastLogFlushMs >= LOG_FLUSH_INTERVAL_MS;
+    if (!force && !rowsDue && !timeDue) {
+        return;
+    }
+
+    sdWriteBusy = true;
+    logFile.flush();
+    sdWriteBusy = false;
+    logRowsSinceFlush = 0;
+    lastLogFlushMs = now;
+}
+
+void handleScanResults(int networkCount) {
+    scanRunning = false;
+    advNodesReturnHome();
+    lastScanStartedMs = 0;
+    lastScanFinishedMs = millis();
+    latestNetworkCount = max(networkCount, 0);
+    wifiPendingChannel = currentScanChannel;
+    if (wifiPendingChannel >= 1 && wifiPendingChannel <= 11) {
+        channelNetworkCounts[wifiPendingChannel - 1] =
+            static_cast<uint8_t>(min(latestNetworkCount, 255));
+    }
+    ++scanCount;
+    if (REQUIRE_GPS_FIX_TO_LOG && !gpsHasFreshFix()) {
+        Serial.printf("WiFi scan=%d channel=%u ignored=no_gps_fix\n", latestNetworkCount,
+                      wifiPendingChannel);
+        WiFi.scanDelete();
+        resetWifiResultWork();
+        if (wardriveStarted) {
+            startScan();
+        }
+        refreshUi(false);
+        return;
+    }
+
+    wifiPendingNetworkCount = latestNetworkCount;
+    wifiPendingResultIndex = 0;
+    wifiPendingNewCount = 0;
+    wifiResultsProcessing = true;
+}
+
+void serviceWifiResults() {
+    if (!wifiResultsProcessing) {
+        return;
+    }
+
+    uint32_t sliceStartedUs = micros();
+    uint8_t processedThisLoop = 0;
+    while (wifiPendingResultIndex < wifiPendingNetworkCount) {
+        int resultIndex = wifiPendingResultIndex++;
+        wifi_ap_record_t *record =
+            static_cast<wifi_ap_record_t *>(WiFi.getScanInfoByIndex(resultIndex));
+        if (record != nullptr) {
+            uint32_t signature = apSignature(record->bssid);
+            if (signatureKnown(seenCaptureHashes, CAPTURE_SIGNATURE_SLOTS, signature)) {
+                ++duplicateApCount;
+            } else if (writeObservation(reinterpret_cast<const char *>(record->ssid),
+                                        strnlen(reinterpret_cast<const char *>(record->ssid),
+                                                sizeof(record->ssid)),
+                                        record->bssid, record->authmode, record->primary,
+                                        record->rssi) &&
+                       commitSignature(seenCaptureHashes, CAPTURE_SIGNATURE_SLOTS, signature)) {
+                ++dedupeSignatureCount;
+                ++totalApCount;
+                ++wifiPendingNewCount;
+            }
+        }
+        feedGps();
+
+        ++processedThisLoop;
+        if (processedThisLoop >= WIFI_RESULTS_PER_LOOP ||
+            micros() - sliceStartedUs >= WIFI_RESULT_SLICE_BUDGET_US) {
+            break;
+        }
+    }
+
+    if (wifiPendingResultIndex < wifiPendingNetworkCount) {
+        return;
+    }
+
+    uint32_t now = millis();
+    if (wifiPendingNewCount > 0 && wifiPendingChannel >= 1 && wifiPendingChannel <= 11) {
+        channelNewHitMs[wifiPendingChannel - 1] = now;
+    }
+    bool progressLogDue = now - lastWifiProgressLogMs >= 750;
+    if ((wifiPendingNewCount > 0 && progressLogDue) || scanCount % 25 == 0) {
+        lastWifiProgressLogMs = now;
+        Serial.printf("WiFi scan=%d channel=%u new=%lu total=%lu file_ap=%lu duplicates=%lu\n",
+                      latestNetworkCount, wifiPendingChannel,
+                      static_cast<unsigned long>(wifiPendingNewCount),
+                      static_cast<unsigned long>(totalApCount),
+                      static_cast<unsigned long>(currentLogObservationCount),
+                      static_cast<unsigned long>(duplicateApCount));
+    }
+
+    WiFi.scanDelete();
+    resetWifiResultWork();
+    lastScanFinishedMs = millis();
+    if (wardriveStarted) {
+        startScan();
+    }
+    refreshUi(false);
+}
+
+void serviceBleResults() {
+    if (!bleScan || (!bleResultsReady && !bleResultsProcessing)) {
+        return;
+    }
+
+    if (!bleResultsProcessing) {
+        bleResultsReady = false;
+        blePendingResults = bleScan->getResults();
+        latestBleDeviceCount = blePendingResults ? max(blePendingResults->getCount(), 0) : 0;
+        blePendingResultIndex = 0;
+        blePendingNewCount = 0;
+        bleResultsProcessing = true;
+        ++bleScanCount;
+        if (axonScanCycle)
+            ++axonScanCount;
+
+        bool invalidAxonCycle = axonScanCycle && !idleAxonAllowed();
+        bool invalidCaptureCycle =
+            !axonScanCycle && (captureMode != CAPTURE_BT || !wardriveStarted ||
+                               (REQUIRE_GPS_FIX_TO_LOG && !gpsHasFreshFix()));
+        if (invalidAxonCycle || invalidCaptureCycle) {
+            Serial.printf("BLE scan=%d ignored mode=%s wardrive=%s gps_fix=%s\n",
+                          latestBleDeviceCount, captureModeName(captureMode),
+                          wardriveStarted ? "running" : "stopped", gpsHasFreshFix() ? "yes" : "no");
+            bleScan->clearResults();
+            resetBleResultWork();
+            axonScanCycle = false;
+            lastAxonScanFinishedMs = millis();
+            lastBleScanFinishedMs = millis();
+            return;
+        }
+
+        bleResultProcessingStartedMs = millis();
+    }
+
+    uint32_t sliceStartedUs = micros();
+    uint8_t processedThisLoop = 0;
+    while (blePendingResults && blePendingResultIndex < latestBleDeviceCount &&
+           blePendingResults->getCount() > 0) {
+        // Removing the first entry keeps each lookup constant-time instead of
+        // repeatedly walking the result map from its beginning for every index.
+        BLEAdvertisedDevice device = blePendingResults->getDevice(0);
+        BLEAddress deviceAddress = device.getAddress();
+        uint32_t signature = btSignature(deviceAddress.getNative());
+        bleScan->erase(deviceAddress);
+        ++blePendingResultIndex;
+
+        String address = deviceAddress.toString();
+        address.toUpperCase();
+        if (axonScanCycle) {
+            uint8_t evidence = classifyAxon(device, address);
+            if (evidence != AXON_EVIDENCE_NONE) {
+                recordAxon(device, address, evidence);
+                if (signatureKnown(seenCaptureHashes, CAPTURE_SIGNATURE_SLOTS, signature)) {
+                    ++duplicateBtCount;
+                } else if (writeBleObservation(device, address) &&
+                           commitSignature(seenCaptureHashes, CAPTURE_SIGNATURE_SLOTS, signature)) {
+                    ++dedupeSignatureCount;
+                    ++totalBtCount;
+                    ++blePendingNewCount;
+                }
+            }
+        } else if (signatureKnown(seenCaptureHashes, CAPTURE_SIGNATURE_SLOTS, signature)) {
+            ++duplicateBtCount;
+        } else {
+            if (writeBleObservation(device, address) &&
+                commitSignature(seenCaptureHashes, CAPTURE_SIGNATURE_SLOTS, signature)) {
+                ++dedupeSignatureCount;
+                ++totalBtCount;
+                ++blePendingNewCount;
+            }
+        }
+        feedGps();
+
+        ++processedThisLoop;
+        if (processedThisLoop >= BLE_RESULTS_PER_LOOP ||
+            micros() - sliceStartedUs >= BLE_RESULT_SLICE_BUDGET_US) {
+            break;
+        }
+    }
+
+    if (blePendingResults && blePendingResultIndex < latestBleDeviceCount &&
+        blePendingResults->getCount() > 0) {
+        return;
+    }
+
+    lastBleResultProcessingMs = millis() - bleResultProcessingStartedMs;
+    maxBleResultProcessingMs = max(maxBleResultProcessingMs, lastBleResultProcessingMs);
+    if (blePendingNewCount > 0 || bleScanCount % 5 == 0 || axonScanCycle) {
+        Serial.printf("BLE scan=%d profile=%s new=%lu total=%lu file_bt=%lu duplicates=%lu "
+                      "process_ms=%lu max_process_ms=%lu\n",
+                      latestBleDeviceCount, axonScanCycle ? "cluster-axon" : "capture",
+                      static_cast<unsigned long>(blePendingNewCount),
+                      static_cast<unsigned long>(totalBtCount),
+                      static_cast<unsigned long>(currentLogObservationCount),
+                      static_cast<unsigned long>(duplicateBtCount),
+                      static_cast<unsigned long>(lastBleResultProcessingMs),
+                      static_cast<unsigned long>(maxBleResultProcessingMs));
+    }
+    bleScan->clearResults();
+    resetBleResultWork();
+    if (axonScanCycle)
+        lastAxonScanFinishedMs = millis();
+    axonScanCycle = false;
+    lastBleScanFinishedMs = millis();
+    refreshUi(false);
+}
+
+void printGpsStatus() {
+    Serial.printf("GPS baud=%lu rx_gpio=%d tx_gpio=%d chars=%lu sentences=%lu failed_checksum=%lu "
+                  "sats=%d fix=%s age_ms=%lu\n",
+                  static_cast<unsigned long>(activeGpsBaud), PIN_GPS_RX, PIN_GPS_TX,
+                  static_cast<unsigned long>(gps.charsProcessed()),
+                  static_cast<unsigned long>(gps.passedChecksum()),
+                  static_cast<unsigned long>(gps.failedChecksum()), satelliteCount(),
+                  gpsHasFreshFix() ? "yes" : "no",
+                  gps.location.isValid() ? static_cast<unsigned long>(gps.location.age()) : 0UL);
+}
+
+void printWifiStatus() {
+    Serial.printf(
+        "WiFi capture_mode=%s mode=%d status=%d scan_running=%s processing=%s progress=%d/%d "
+        "channel=%u scan_complete=%d scans=%lu latest=%d total=%lu file_ap=%lu dedupe=%lu "
+        "duplicates=%lu start_failures=%lu free_heap=%lu min_heap=%lu last_finish_ms=%lu\n",
+        captureModeName(captureMode), static_cast<int>(WiFi.getMode()),
+        static_cast<int>(WiFi.status()), scanRunning ? "yes" : "no",
+        wifiResultsProcessing ? "yes" : "no", wifiPendingResultIndex, wifiPendingNetworkCount,
+        currentScanChannel, WiFi.scanComplete(), static_cast<unsigned long>(scanCount),
+        latestNetworkCount, static_cast<unsigned long>(totalApCount),
+        static_cast<unsigned long>(currentLogObservationCount),
+        static_cast<unsigned long>(dedupeSignatureCount),
+        static_cast<unsigned long>(duplicateApCount),
+        static_cast<unsigned long>(scanStartFailureCount),
+        static_cast<unsigned long>(ESP.getFreeHeap()),
+        static_cast<unsigned long>(ESP.getMinFreeHeap()),
+        static_cast<unsigned long>(lastScanFinishedMs));
+}
+
+void printBleStatus() {
+    Serial.printf(
+        "BLE capture_mode=%s ready=%s running=%s profile=%s results_ready=%s processing=%s "
+        "progress=%d/%d scans=%lu latest=%d total=%lu file_bt=%lu axon_enabled=%u axon_scans=%lu "
+        "axon_hits=%lu dedupe=%lu duplicates=%lu start_failures=%lu timeouts=%lu process_ms=%lu "
+        "max_process_ms=%lu free_heap=%lu min_heap=%lu last_finish_ms=%lu\n",
+        captureModeName(captureMode), bleReady ? "yes" : "no", bleScanRunning ? "yes" : "no",
+        axonScanCycle ? "cluster-axon" : "capture", bleResultsReady ? "yes" : "no",
+        bleResultsProcessing ? "yes" : "no", blePendingResultIndex, latestBleDeviceCount,
+        static_cast<unsigned long>(bleScanCount), latestBleDeviceCount,
+        static_cast<unsigned long>(totalBtCount),
+        static_cast<unsigned long>(currentLogObservationCount), axonDetectionEnabled,
+        static_cast<unsigned long>(axonScanCount), static_cast<unsigned long>(axonDetectionCount),
+        static_cast<unsigned long>(dedupeSignatureCount),
+        static_cast<unsigned long>(duplicateBtCount),
+        static_cast<unsigned long>(bleScanStartFailureCount),
+        static_cast<unsigned long>(bleScanTimeoutCount),
+        static_cast<unsigned long>(lastBleResultProcessingMs),
+        static_cast<unsigned long>(maxBleResultProcessingMs),
+        static_cast<unsigned long>(ESP.getFreeHeap()),
+        static_cast<unsigned long>(ESP.getMinFreeHeap()),
+        static_cast<unsigned long>(lastBleScanFinishedMs));
+}
+
+void printStorageStatus() {
+    uint8_t cardType = sdReady ? SD.cardType() : CARD_NONE;
+    uint64_t cardSize = sdReady ? SD.cardSize() : 0;
+    uint64_t totalBytes = sdReady ? SD.totalBytes() : 0;
+    uint64_t usedBytes = sdReady ? SD.usedBytes() : 0;
+    Serial.printf(
+        "SD ready=%s card_type=%u spi_hz=%lu card_size=%llu total=%llu used=%llu\n",
+        sdReady ? "yes" : "no", cardType,
+        static_cast<unsigned long>(sdInitFrequencyHz ? sdInitFrequencyHz : SD_SPI_FREQUENCY_HZ),
+        static_cast<unsigned long long>(cardSize), static_cast<unsigned long long>(totalBytes),
+        static_cast<unsigned long long>(usedBytes));
+}
+
+bool csvLogPath(const String &path) {
+    return path.startsWith("/wardrive/") && path.endsWith(".CSV");
+}
+
+bool storageLogPath(const String &path) {
+    return csvLogPath(path) || (path.startsWith("/wardrive/") && path.endsWith(".MCL"));
+}
+
+String fileNameFromPath(const String &path) {
+    int slash = path.lastIndexOf('/');
+    if (slash < 0) {
+        return path;
+    }
+    return path.substring(slash + 1);
+}
+
+String trimFileText(String value) {
+    value.trim();
+    value.replace("\r", "");
+    value.replace("\n", "");
+    return value;
+}
+
+String readSdTextFile(const char *path) {
+    if (!sdReady || !SD.exists(path)) {
+        return "";
+    }
+
+    File file = SD.open(path, FILE_READ);
+    if (!file) {
+        return "";
+    }
+
+    String value = file.readStringUntil('\n');
+    file.close();
+    return trimFileText(value);
+}
+
+const char *themeName() {
+    static const char *names[] = {"NEON", "AMBER", "MATRIX", "OCEAN", "SUNSET"};
+    return names[uiTheme % UI_THEME_COUNT];
+}
+
+const char *ledModeName() {
+    static const char *names[] = {"STATUS", "OFF", "RAINBOW"};
+    return names[static_cast<uint8_t>(ledMode) % LED_MODE_COUNT];
+}
+
+const char *screenSaverName() {
+    static const char *names[] = {"OFF", "30 SEC", "1 MIN", "5 MIN"};
+    return names[screenSaverOption % 4];
+}
+
+void loadUiSettings() {
+    if (!sdReady)
+        return;
+    String value = readSdTextFile(WIFI_SSID_PATH);
+    settingsSsid = value.length() ? value : WIFI_SSID_FALLBACK;
+    value = readSdTextFile(WIFI_PASSWORD_PATH);
+    settingsPassword = value.length() ? value : WIFI_PASSWORD_FALLBACK;
+    if (settingsSsid == WIFI_SSID_FALLBACK && settingsPassword != WIFI_PASSWORD_FALLBACK &&
+        settingsPassword.equalsIgnoreCase(WIFI_PASSWORD_FALLBACK)) {
+        settingsPassword = WIFI_PASSWORD_FALLBACK;
+        provisionSdCredential("password", WIFI_PASSWORD_PATH, settingsPassword, 64);
+    }
+
+    value = readSdTextFile(UI_THEME_PATH);
+    int parsed = value.toInt();
+    uiTheme = value.length() && parsed >= 0 && parsed < UI_THEME_COUNT ? parsed : 0;
+    value = readSdTextFile(LED_MODE_PATH);
+    parsed = value.toInt();
+    ledMode = value.length() && parsed >= 0 && parsed < LED_MODE_COUNT
+                  ? static_cast<LedMode>(parsed)
+                  : LED_RAINBOW;
+    value = readSdTextFile(SCREEN_SAVER_PATH);
+    parsed = value.toInt();
+    screenSaverOption = value.length() && parsed >= 0 && parsed <= 3 ? parsed : 0;
+    value = readSdTextFile(PICKUP_WAKE_PATH);
+    pickupWakeEnabled = !value.length() || value.toInt() != 0;
+    value = readSdTextFile(MESH_BEEP_PATH);
+    meshMessageBeeps = !value.length() || value.toInt() != 0;
+    value = readSdTextFile(AXON_DETECT_PATH);
+    axonDetectionEnabled = !value.length() || value.toInt() != 0;
+    applyTheme();
+    lastDiscoLedMs = 0;
+    updateDiscoLed();
+}
+
+bool provisionSdCredential(const char *name, const char *path, const String &value,
+                           size_t maxLength, bool allowEmpty) {
+    if (!sdReady || (!allowEmpty && value.length() == 0) || value.length() > maxLength ||
+        value.indexOf('\r') >= 0 || value.indexOf('\n') >= 0) {
+        Serial.printf("CREDENTIAL %s rejected len=%u sd=%u\n", name,
+                      static_cast<unsigned>(value.length()), sdReady);
+        return false;
+    }
+
+    String temporaryPath = String(path) + ".tmp";
+    SD.remove(temporaryPath);
+    File file = SD.open(temporaryPath, FILE_WRITE);
+    if (!file) {
+        Serial.printf("CREDENTIAL %s write_failed\n", name);
+        return false;
+    }
+    size_t written = file.print(value);
+    file.flush();
+    file.close();
+    if (written != value.length() || readSdTextFile(temporaryPath.c_str()) != value) {
+        SD.remove(temporaryPath);
+        Serial.printf("CREDENTIAL %s verify_failed\n", name);
+        return false;
+    }
+
+    SD.remove(path);
+    bool saved = SD.rename(temporaryPath, path) && readSdTextFile(path) == value;
+    if (!saved) {
+        SD.remove(temporaryPath);
+    }
+    Serial.printf("CREDENTIAL %s saved=%u len=%u\n", name, saved,
+                  static_cast<unsigned>(value.length()));
+    return saved;
+}
+
+bool saveConfigBackup() {
+    if (!sdReady)
+        return false;
+    String body = "ADV_CONFIG=1\n";
+    body += "ssid=" + settingsSsid + "\n";
+    body += "theme=" + String(uiTheme) + "\n";
+    body += "led=" + String(static_cast<uint8_t>(ledMode)) + "\n";
+    body += "saver=" + String(screenSaverOption) + "\n";
+    body += "pickup_wake=" + String(pickupWakeEnabled ? 1 : 0) + "\n";
+    body += "mesh_beep=" + String(meshMessageBeeps ? 1 : 0) + "\n";
+    body += "axon_detect=" + String(axonDetectionEnabled ? 1 : 0) + "\n";
+    String temporaryPath = String(CONFIG_BACKUP_PATH) + ".TMP";
+    SD.remove(temporaryPath);
+    File file = SD.open(temporaryPath, FILE_WRITE);
+    if (!file)
+        return false;
+    size_t written = file.print(body);
+    file.flush();
+    file.close();
+    File verify = SD.open(temporaryPath, FILE_READ);
+    String saved = verify ? verify.readString() : "";
+    if (verify)
+        verify.close();
+    if (written != body.length() || saved != body) {
+        SD.remove(temporaryPath);
+        return false;
+    }
+    SD.remove(CONFIG_BACKUP_PATH);
+    bool ok = SD.rename(temporaryPath, CONFIG_BACKUP_PATH);
+    if (!ok)
+        SD.remove(temporaryPath);
+    Serial.printf("CONFIG backup=%u path=%s secrets=excluded\n", ok, CONFIG_BACKUP_PATH);
+    return ok;
+}
+
+bool restoreConfigBackup() {
+    if (!sdReady || !SD.exists(CONFIG_BACKUP_PATH))
+        return false;
+    File file = SD.open(CONFIG_BACKUP_PATH, FILE_READ);
+    if (!file)
+        return false;
+    String header = trimFileText(file.readStringUntil('\n'));
+    String ssid;
+    int theme = -1, led = -1, saver = -1, pickupWake = 1, meshBeep = 1, axonDetect = 1;
+    while (file.available()) {
+        String line = file.readStringUntil('\n');
+        line.replace("\r", "");
+        int separator = line.indexOf('=');
+        if (separator < 0)
+            continue;
+        String key = line.substring(0, separator);
+        String value = line.substring(separator + 1);
+        if (key == "ssid")
+            ssid = value;
+        else if (key == "theme")
+            theme = value.toInt();
+        else if (key == "led")
+            led = value.toInt();
+        else if (key == "saver")
+            saver = value.toInt();
+        else if (key == "pickup_wake")
+            pickupWake = value.toInt();
+        else if (key == "mesh_beep")
+            meshBeep = value.toInt();
+        else if (key == "axon_detect")
+            axonDetect = value.toInt();
+    }
+    file.close();
+    if (header != "ADV_CONFIG=1" || ssid.length() > 32 || theme < 0 || theme >= UI_THEME_COUNT ||
+        led < 0 || led >= LED_MODE_COUNT || saver < 0 || saver > 3 || pickupWake < 0 ||
+        pickupWake > 1 || meshBeep < 0 || meshBeep > 1 || axonDetect < 0 || axonDetect > 1)
+        return false;
+    bool ok = provisionSdCredential("ssid", WIFI_SSID_PATH, ssid, 32, true) &&
+              provisionSdCredential("theme", UI_THEME_PATH, String(theme), 1) &&
+              provisionSdCredential("led", LED_MODE_PATH, String(led), 1) &&
+              provisionSdCredential("saver", SCREEN_SAVER_PATH, String(saver), 1) &&
+              provisionSdCredential("pickup_wake", PICKUP_WAKE_PATH, String(pickupWake), 1) &&
+              provisionSdCredential("mesh_beep", MESH_BEEP_PATH, String(meshBeep), 1) &&
+              provisionSdCredential("axon_detect", AXON_DETECT_PATH, String(axonDetect), 1);
+    if (ok)
+        loadUiSettings();
+    Serial.printf("CONFIG restore=%u path=%s secrets=unchanged\n", ok, CONFIG_BACKUP_PATH);
+    return ok;
+}
+
+bool handleSettingsKey(char key) {
+    if (settingsEditing) {
+        if (key == '`') {
+            settingsEditing = false;
+            settingsEditValue = "";
+            settingsNotice = "EDIT CANCELED";
+            return true;
+        }
+        if (key == '\b') {
+            if (settingsEditValue.length())
+                settingsEditValue.remove(settingsEditValue.length() - 1);
+            return true;
+        }
+        if (key == '\r') {
+            bool password = settingsSelection == SETTINGS_PASSWORD;
+            bool saved = provisionSdCredential(password ? "password" : "ssid",
+                                               password ? WIFI_PASSWORD_PATH : WIFI_SSID_PATH,
+                                               settingsEditValue, password ? 64 : 32, password);
+            if (saved) {
+                if (password)
+                    settingsPassword = settingsEditValue;
+                else
+                    settingsSsid = settingsEditValue;
+            }
+            settingsEditing = false;
+            settingsEditValue = "";
+            settingsNotice = saved ? "SAVED" : "SAVE FAILED / CHECK SD";
+            return true;
+        }
+        size_t limit = settingsSelection == SETTINGS_PASSWORD ? 64 : 32;
+        if (key >= 0x20 && key <= 0x7e && settingsEditValue.length() < limit) {
+            settingsEditValue += key;
+        }
+        return true;
+    }
+
+    if (key == ',' || key == ';') {
+        settingsSelection = (settingsSelection + SETTINGS_ROW_COUNT - 1) % SETTINGS_ROW_COUNT;
+        return true;
+    }
+    if (key == '.' || key == '/') {
+        settingsSelection = (settingsSelection + 1) % SETTINGS_ROW_COUNT;
+        return true;
+    }
+    if (key != '\r')
+        return false;
+    if (settingsSelection == SETTINGS_WIFI || settingsSelection == SETTINGS_PASSWORD) {
+        settingsEditing = true;
+        settingsEditValue = settingsSelection == SETTINGS_WIFI ? settingsSsid : "";
+        settingsNotice =
+            settingsSelection == SETTINGS_PASSWORD ? "TYPE NEW PASSWORD" : "EDIT WIFI NAME";
+        return true;
+    }
+    if (settingsSelection == SETTINGS_CONFIG) {
+        bool restored = keyboardShiftPressed;
+        bool ok = restored ? restoreConfigBackup() : saveConfigBackup();
+        settingsNotice =
+            ok ? (restored ? "CONFIG RESTORED" : "CONFIG BACKED UP")
+               : (restored ? "RESTORE FAILED / NO BACKUP" : "BACKUP FAILED / CHECK SD");
+        return true;
+    }
+
+    const char *path;
+    const char *field;
+    uint8_t value;
+    if (settingsSelection == SETTINGS_THEME) {
+        uiTheme = (uiTheme + 1) % UI_THEME_COUNT;
+        applyTheme();
+        path = UI_THEME_PATH;
+        field = "theme";
+        value = uiTheme;
+    } else if (settingsSelection == SETTINGS_LED) {
+        ledMode = static_cast<LedMode>((static_cast<uint8_t>(ledMode) + 1) % LED_MODE_COUNT);
+        lastDiscoLedMs = 0;
+        updateDiscoLed();
+        path = LED_MODE_PATH;
+        field = "led";
+        value = static_cast<uint8_t>(ledMode);
+    } else if (settingsSelection == SETTINGS_SAVER) {
+        screenSaverOption = (screenSaverOption + 1) % 4;
+        lastUserInputMs = millis();
+        path = SCREEN_SAVER_PATH;
+        field = "saver";
+        value = screenSaverOption;
+    } else if (settingsSelection == SETTINGS_PICKUP_WAKE) {
+        pickupWakeEnabled = !pickupWakeEnabled;
+        path = PICKUP_WAKE_PATH;
+        field = "pickup_wake";
+        value = pickupWakeEnabled;
+    } else if (settingsSelection == SETTINGS_MESH_BEEP) {
+        meshMessageBeeps = !meshMessageBeeps;
+        path = MESH_BEEP_PATH;
+        field = "mesh_beep";
+        value = meshMessageBeeps;
+    } else {
+        axonDetectionEnabled = !axonDetectionEnabled;
+        path = AXON_DETECT_PATH;
+        field = "axon_detect";
+        value = axonDetectionEnabled;
+    }
+    bool saved = provisionSdCredential(field, path, String(value), 1);
+    settingsNotice = saved ? "SAVED" : "ACTIVE / NOT SAVED";
+    return true;
+}
+
+String wdgMarkerPath(const String &csvPath) {
+    int dot = csvPath.lastIndexOf('.');
+    if (dot < 0) {
+        return csvPath + ".WDG";
+    }
+    return csvPath.substring(0, dot) + ".WDG";
+}
+
+bool wdgAlreadyUploaded(const String &csvPath) {
+    return SD.exists(wdgMarkerPath(csvPath));
+}
+
+uint32_t wdgPathHash(const String &path) {
+    return fnv1aSignature(reinterpret_cast<const uint8_t *>(path.c_str()), path.length(),
+                          0x574447UL);
+}
+
+size_t collectPendingWdgFiles(UploadQueueStats &stats, bool cleanupUploaded) {
+    stats = UploadQueueStats{};
+    memset(uploadCandidates, 0, sizeof(uploadCandidates));
+    memset(emptyCleanupPaths, 0, sizeof(emptyCleanupPaths));
+    uint32_t uploadedPathHashes[MAX_UPLOAD_MARKERS] = {};
+    size_t markerCount = 0;
+    size_t candidateCount = 0;
+    size_t emptyCleanupCount = 0;
+    uint32_t scannedEntries = 0;
+
+    if (!sdReady) {
+        return 0;
+    }
+    if (logFile) {
+        flushLogIfDue(true);
+    }
+
+    File dir = SD.open("/wardrive");
+    if (!dir || !dir.isDirectory()) {
+        if (dir) {
+            dir.close();
+        }
+        return 0;
+    }
+
+    while (true) {
+        File entry = dir.openNextFile();
+        if (!entry) {
+            break;
+        }
+        if (!entry.isDirectory()) {
+            String path = entryPath("/wardrive", entry.name());
+            if (csvLogPath(path)) {
+                ++stats.csvFiles;
+                uint32_t bytes = entry.size();
+                if (bytes <= WIGLE_HEADER_ONLY_BYTES) {
+                    ++stats.headerOnly;
+                    if (cleanupUploaded && AUTO_DELETE_UPLOADED_CSV) {
+                        if (emptyCleanupCount < MAX_EMPTY_CLEANUP_FILES) {
+                            snprintf(emptyCleanupPaths[emptyCleanupCount],
+                                     sizeof(emptyCleanupPaths[emptyCleanupCount]), "%s",
+                                     path.c_str());
+                            ++emptyCleanupCount;
+                        } else {
+                            ++stats.emptyCleanupOverflow;
+                        }
+                    }
+                } else if (candidateCount < MAX_PENDING_UPLOAD_FILES) {
+                    snprintf(uploadCandidates[candidateCount].path,
+                             sizeof(uploadCandidates[candidateCount].path), "%s", path.c_str());
+                    uploadCandidates[candidateCount].bytes = bytes;
+                    ++candidateCount;
+                } else {
+                    ++stats.overflow;
+                }
+            } else if (path.startsWith("/wardrive/") && path.endsWith(".MCL")) {
+                ++stats.meshFiles;
+                if (candidateCount < MAX_PENDING_UPLOAD_FILES) {
+                    snprintf(uploadCandidates[candidateCount].path,
+                             sizeof(uploadCandidates[candidateCount].path), "%s", path.c_str());
+                    uploadCandidates[candidateCount].bytes = entry.size();
+                    ++candidateCount;
+                } else {
+                    ++stats.overflow;
+                }
+            } else if (path.endsWith(".WDG")) {
+                if (markerCount < MAX_UPLOAD_MARKERS) {
+                    String basePath = path.substring(0, path.length() - 4);
+                    String meshPath = basePath + ".MCL";
+                    String sourcePath = SD.exists(meshPath) ? meshPath : basePath + ".CSV";
+                    uploadedPathHashes[markerCount++] = wdgPathHash(sourcePath);
+                } else {
+                    ++stats.markerOverflow;
+                }
+            }
+        }
+        entry.close();
+        ++scannedEntries;
+        serviceBusyWork(uploadRunning && (scannedEntries & 0x07) == 0);
+        if (uploadCancelRequested) {
+            break;
+        }
+    }
+    dir.close();
+
+    if (cleanupUploaded && AUTO_DELETE_UPLOADED_CSV && !uploadCancelRequested) {
+        uploadStatusText = "CLEAN";
+        refreshUi(true);
+        for (size_t i = 0; i < emptyCleanupCount; ++i) {
+            if (SD.remove(emptyCleanupPaths[i])) {
+                ++stats.emptyCleaned;
+            } else {
+                ++stats.emptyCleanupFailed;
+            }
+            serviceBusyWork(uploadRunning && (i & 0x07) == 0x07);
+            if (uploadCancelRequested) {
+                break;
+            }
+        }
+        if (stats.emptyCleaned > 0) {
+            cachedLogStatsValid = false;
+            invalidateStorageList();
+            Serial.printf("WDG removed header-only files=%lu failed=%lu overflow=%lu\n",
+                          static_cast<unsigned long>(stats.emptyCleaned),
+                          static_cast<unsigned long>(stats.emptyCleanupFailed),
+                          static_cast<unsigned long>(stats.emptyCleanupOverflow));
+        }
+    }
+
+    size_t pendingCount = 0;
+    for (size_t candidateIndex = 0; candidateIndex < candidateCount; ++candidateIndex) {
+        String path = uploadCandidates[candidateIndex].path;
+        uint32_t pathHash = wdgPathHash(path);
+        bool uploaded = false;
+        for (size_t markerIndex = 0; markerIndex < markerCount; ++markerIndex) {
+            if (uploadedPathHashes[markerIndex] == pathHash) {
+                uploaded = true;
+                break;
+            }
+        }
+        if (uploaded) {
+            ++stats.uploaded;
+            if (cleanupUploaded && AUTO_DELETE_UPLOADED_CSV && !uploadCancelRequested) {
+                String markerPath = wdgMarkerPath(path);
+                bool removed = SD.remove(path);
+                if (removed) {
+                    if (SD.exists(markerPath) && !SD.remove(markerPath)) {
+                        Serial.printf("WDG orphan marker cleanup failed path=%s\n",
+                                      markerPath.c_str());
+                    }
+                    ++stats.cleaned;
+                    cachedLogStatsValid = false;
+                    invalidateStorageList();
+                    Serial.printf("WDG cleaned previously uploaded path=%s\n", path.c_str());
+                } else {
+                    ++stats.cleanupFailed;
+                    Serial.printf("WDG cleanup failed path=%s\n", path.c_str());
+                }
+            }
+        } else {
+            if (pendingCount != candidateIndex) {
+                uploadCandidates[pendingCount] = uploadCandidates[candidateIndex];
+            }
+            ++pendingCount;
+        }
+        serviceBusyWork(false);
+        if (uploadCancelRequested) {
+            break;
+        }
+    }
+    for (size_t i = pendingCount; i < candidateCount; ++i) {
+        uploadCandidates[i] = UploadCandidate{};
+    }
+    stats.pending = pendingCount;
+    return pendingCount;
+}
+
+void printUploadQueueSummary() {
+    UploadQueueStats stats;
+    size_t pendingCount = collectPendingWdgFiles(stats);
+    Serial.printf(
+        "WDG queue csv=%lu mesh=%lu pending=%lu uploaded=%lu header_only=%lu overflow=%lu "
+        "empty_overflow=%lu marker_overflow=%lu\n",
+        static_cast<unsigned long>(stats.csvFiles), static_cast<unsigned long>(stats.meshFiles),
+        static_cast<unsigned long>(stats.pending), static_cast<unsigned long>(stats.uploaded),
+        static_cast<unsigned long>(stats.headerOnly), static_cast<unsigned long>(stats.overflow),
+        static_cast<unsigned long>(stats.emptyCleanupOverflow),
+        static_cast<unsigned long>(stats.markerOverflow));
+    for (size_t i = 0; i < pendingCount; ++i) {
+        Serial.printf("WDG pending[%u] path=%s bytes=%lu\n", static_cast<unsigned>(i),
+                      uploadCandidates[i].path,
+                      static_cast<unsigned long>(uploadCandidates[i].bytes));
+    }
+}
+
+void invalidateStorageList() {
+    if (storageIndexRunning || storageIndexStartPending) {
+        storageIndexDir.close();
+        storageIndexRunning = false;
+        storageIndexStartPending = false;
+    }
+    storageListDirty = true;
+}
+
+void setStorageNotice(const String &notice) {
+    storageNotice = notice;
+    storageNoticeMs = millis();
+}
+
+bool markWdgUploaded(const String &csvPath, int httpStatus) {
+    String markerPath = wdgMarkerPath(csvPath);
+    File marker = SD.open(markerPath, FILE_WRITE);
+    if (!marker) {
+        Serial.printf("WDG marker failed path=%s\n", markerPath.c_str());
+        return false;
+    }
+    marker.printf("uploaded_http=%d\n", httpStatus);
+    marker.close();
+    invalidateStorageList();
+    return true;
+}
+
+bool deleteUploadedLocalCopy(const String &csvPath) {
+    String markerPath = wdgMarkerPath(csvPath);
+    bool removed = !SD.exists(csvPath) || SD.remove(csvPath);
+    if (!removed) {
+        Serial.printf("WDG uploaded file retained delete_failed path=%s\n", csvPath.c_str());
+        invalidateStorageList();
+        return false;
+    }
+
+    if (SD.exists(markerPath) && !SD.remove(markerPath)) {
+        Serial.printf("WDG orphan marker cleanup failed path=%s\n", markerPath.c_str());
+    }
+    cachedLogStatsValid = false;
+    invalidateStorageList();
+    Serial.printf("WDG uploaded file deleted path=%s\n", csvPath.c_str());
+    return true;
+}
+
+String captureCountLogPath(CaptureMode mode, uint32_t rowCount, uint8_t suffix) {
+    char path[36];
+    const char *prefix = captureModeName(mode);
+    if (suffix == 0) {
+        snprintf(path, sizeof(path), "/wardrive/%s%06lu.CSV", prefix,
+                 static_cast<unsigned long>(rowCount));
+    } else {
+        snprintf(path, sizeof(path), "/wardrive/%s%04lu%02u.CSV", prefix,
+                 static_cast<unsigned long>(rowCount), suffix);
+    }
+    return String(path);
+}
+
+String uniqueCaptureCountLogPath(CaptureMode mode, uint32_t rowCount, const String &currentPath) {
+    for (uint8_t suffix = 0; suffix < 100; ++suffix) {
+        String candidate = captureCountLogPath(mode, rowCount, suffix);
+        if (candidate == currentPath || !SD.exists(candidate)) {
+            return candidate;
+        }
+    }
+    return currentPath; // All names occupied: retain the original, never replace another log.
+}
+
+void finalizeActiveLogFile() {
+    if (!logFile) {
+        return;
+    }
+
+    String previousPath = logPath;
+    uint32_t rowCount = currentLogObservationCount;
+    CaptureMode logMode = activeLogCaptureMode;
+    flushLogIfDue(true);
+    logFile.close();
+    currentLogObservationCount = 0;
+    logRowsSinceFlush = 0;
+    resetCaptureDedupe();
+
+    if (!sdReady || previousPath.length() == 0 || !SD.exists(previousPath)) {
+        invalidateStorageList();
+        return;
+    }
+
+    String finalPath = uniqueCaptureCountLogPath(logMode, rowCount, previousPath);
+    if (finalPath != previousPath) {
+        bool renamed = SD.rename(previousPath, finalPath);
+        Serial.printf("Log finalized from=%s to=%s mode=%s rows=%lu renamed=%s\n",
+                      previousPath.c_str(), finalPath.c_str(), captureModeName(logMode),
+                      static_cast<unsigned long>(rowCount), renamed ? "yes" : "no");
+        if (renamed) {
+            logPath = finalPath;
+        }
+    }
+    if (trip.active && rowCount) {
+        ++trip.files;
+        trip.lastFile = logPath;
+    }
+    cachedLogStatsValid = false;
+    invalidateStorageList();
+}
+
+void addStorageFileItem(const StorageFileItem &item) {
+    if (storageFileCount >= MAX_STORAGE_FILE_ITEMS) {
+        return;
+    }
+
+    size_t insertAt = storageFileCount;
+    while (insertAt > 0 && strcmp(storageFiles[insertAt - 1].name.c_str(), item.name.c_str()) > 0) {
+        storageFiles[insertAt] = storageFiles[insertAt - 1];
+        --insertAt;
+    }
+    storageFiles[insertAt] = item;
+    ++storageFileCount;
+}
+
+void finishStorageFileIndex() {
+    storageIndexDir.close();
+    for (size_t fileIndex = 0; fileIndex < storageFileCount; ++fileIndex) {
+        uint32_t pathHash = wdgPathHash(storageFiles[fileIndex].path);
+        for (size_t markerIndex = 0; markerIndex < storageUploadedMarkerCount; ++markerIndex) {
+            if (storageUploadedPathHashes[markerIndex] == pathHash) {
+                storageFiles[fileIndex].uploaded = true;
+                break;
+            }
+        }
+    }
+
+    if (storageFileCount == 0) {
+        storageSelectedIndex = 0;
+        storageTopIndex = 0;
+    } else if (storageSelectedIndex >= storageFileCount) {
+        storageSelectedIndex = storageFileCount - 1;
+    }
+    if (storageTopIndex > storageSelectedIndex) {
+        storageTopIndex = storageSelectedIndex;
+    }
+    while (storageSelectedIndex >= storageTopIndex + STORAGE_VISIBLE_ROWS) {
+        ++storageTopIndex;
+    }
+
+    storageIndexRunning = false;
+    storageIndexStartPending = false;
+    storageListDirty = false;
+    Serial.printf(
+        "Storage index files=%u markers=%u entries=%lu header_only_hidden=%lu elapsed_ms=%lu\n",
+        static_cast<unsigned>(storageFileCount), static_cast<unsigned>(storageUploadedMarkerCount),
+        static_cast<unsigned long>(storageIndexEntries),
+        static_cast<unsigned long>(storageIndexHeaderOnly),
+        static_cast<unsigned long>(millis() - storageIndexStartedMs));
+}
+
+void loadStorageFileList(bool force) {
+    if (force) {
+        invalidateStorageList();
+    }
+    if (!storageListDirty || storageIndexRunning || storageIndexStartPending) {
+        return;
+    }
+
+    storageFileCount = 0;
+    storageUploadedMarkerCount = 0;
+    storageIndexEntries = 0;
+    storageIndexHeaderOnly = 0;
+    memset(storageUploadedPathHashes, 0, sizeof(storageUploadedPathHashes));
+    if (!sdReady) {
+        storageSelectedIndex = 0;
+        storageTopIndex = 0;
+        storageListDirty = false;
+        return;
+    }
+    if (logFile) {
+        flushLogIfDue(true);
+    }
+
+    storageIndexStartedMs = millis();
+    storageIndexStartPending = true;
+    Serial.println("Storage index queued");
+}
+
+void serviceStorageFileIndex() {
+    if (storageIndexStartPending) {
+        storageIndexStartPending = false;
+        storageIndexDir = SD.open("/wardrive");
+        if (!storageIndexDir || !storageIndexDir.isDirectory()) {
+            storageIndexDir.close();
+            storageSelectedIndex = 0;
+            storageTopIndex = 0;
+            storageListDirty = false;
+            Serial.println("Storage index open failed");
+            refreshUi(true);
+            return;
+        }
+        storageIndexDir.rewindDirectory();
+        storageIndexRunning = true;
+        Serial.println("Storage index started");
+    }
+
+    if (!storageIndexRunning) {
+        return;
+    }
+
+    uint32_t sliceStartedUs = micros();
+    uint8_t processedThisLoop = 0;
+    while (storageIndexRunning) {
+        File entry = storageIndexDir.openNextFile();
+        if (!entry) {
+            finishStorageFileIndex();
+            refreshUi(true);
+            return;
+        }
+
+        if (!entry.isDirectory()) {
+            String path = entryPath("/wardrive", entry.name());
+            if (storageLogPath(path)) {
+                uint32_t bytes = entry.size();
+                if (csvLogPath(path) && bytes <= WIGLE_HEADER_ONLY_BYTES) {
+                    ++storageIndexHeaderOnly;
+                } else {
+                    StorageFileItem item;
+                    item.path = path;
+                    item.name = fileNameFromPath(path);
+                    item.bytes = bytes;
+                    item.uploaded = false;
+                    addStorageFileItem(item);
+                }
+            } else if (path.endsWith(".WDG") && storageUploadedMarkerCount < MAX_UPLOAD_MARKERS) {
+                String basePath = path.substring(0, path.length() - 4);
+                String meshPath = basePath + ".MCL";
+                String sourcePath = SD.exists(meshPath) ? meshPath : basePath + ".CSV";
+                storageUploadedPathHashes[storageUploadedMarkerCount++] = wdgPathHash(sourcePath);
+            }
+        }
+        entry.close();
+        ++storageIndexEntries;
+        ++processedThisLoop;
+        feedGps();
+        updateDiscoLed();
+
+        if (processedThisLoop >= STORAGE_INDEX_ENTRIES_PER_LOOP ||
+            micros() - sliceStartedUs >= STORAGE_INDEX_SLICE_BUDGET_US) {
+            return;
+        }
+    }
+}
+
+void moveStorageSelection(int delta) {
+    loadStorageFileList();
+    if (storageIndexRunning || storageIndexStartPending || storageListDirty) {
+        setStorageNotice("INDEXING");
+        return;
+    }
+    if (storageFileCount == 0) {
+        return;
+    }
+
+    int next = static_cast<int>(storageSelectedIndex) + delta;
+    if (next < 0) {
+        next = static_cast<int>(storageFileCount) - 1;
+    } else if (next >= static_cast<int>(storageFileCount)) {
+        next = 0;
+    }
+    storageSelectedIndex = static_cast<size_t>(next);
+    if (storageSelectedIndex < storageTopIndex) {
+        storageTopIndex = storageSelectedIndex;
+    }
+    while (storageSelectedIndex >= storageTopIndex + STORAGE_VISIBLE_ROWS) {
+        ++storageTopIndex;
+    }
+    Serial.printf("Storage selection index=%u file=%s\n",
+                  static_cast<unsigned>(storageSelectedIndex),
+                  storageFiles[storageSelectedIndex].name.c_str());
+}
+
+void toggleStorageAction() {
+    storageAction =
+        storageAction == STORAGE_ACTION_UPLOAD ? STORAGE_ACTION_DELETE : STORAGE_ACTION_UPLOAD;
+    setStorageNotice(storageAction == STORAGE_ACTION_UPLOAD ? "UPLOAD?" : "DELETE?");
+    Serial.printf("Storage action=%s\n",
+                  storageAction == STORAGE_ACTION_UPLOAD ? "upload" : "delete");
+}
+
+void confirmStorageAction() {
+    if (storageAction == STORAGE_ACTION_UPLOAD) {
+        uploadSelectedStorageFile();
+    } else if (storageAction == STORAGE_ACTION_DELETE) {
+        deleteSelectedStorageFile();
+    } else {
+        deleteAllStorageFiles();
+    }
+}
+
+void uploadSelectedStorageFile() {
+    loadStorageFileList();
+    if (storageIndexRunning || storageIndexStartPending || storageListDirty) {
+        setStorageNotice("INDEXING");
+        refreshUi(true);
+        return;
+    }
+    if (!sdReady || storageFileCount == 0 || storageSelectedIndex >= storageFileCount) {
+        setStorageNotice("NO FILE");
+        return;
+    }
+
+    StorageFileItem item = storageFiles[storageSelectedIndex];
+    if (item.bytes == 0) {
+        uploadState = UPLOAD_ERROR;
+        uploadStatusText = "EMPTY";
+        setStorageNotice("EMPTY FILE");
+        refreshUi(true);
+        Serial.printf("WDG selected upload skipped empty path=%s\n", item.path.c_str());
+        return;
+    }
+    if (item.uploaded) {
+        if (!AUTO_DELETE_UPLOADED_CSV) {
+            setStorageNotice("ALREADY UPLOADED / KEPT");
+            storageActionMode = false;
+            return;
+        }
+        bool removed = !AUTO_DELETE_UPLOADED_CSV || deleteUploadedLocalCopy(item.path);
+        uploadState = removed ? UPLOAD_DONE : UPLOAD_ERROR;
+        uploadStatusText = removed ? "CLEAN" : "KEPT";
+        setStorageNotice(removed ? "LOCAL DELETED" : "DELETE FAILED");
+        if (removed) {
+            loadStorageFileList(true);
+        }
+        refreshUi(true);
+        return;
+    }
+
+    LinkConfig config = loadLinkConfig();
+    if (const char *missing =
+            ui_missing_upload_config(config.ssid.length(), config.apiKey.length())) {
+        uploadState = UPLOAD_ERROR;
+        uploadStatusText = missing;
+        setStorageNotice(missing);
+        refreshUi(true);
+        return;
+    }
+
+    uploadRunning = true;
+    uploadMode = true;
+    uploadCancelRequested = false;
+    uploadSuccessCount = 0;
+    uploadFailCount = 0;
+    uploadDeleteCount = 0;
+    uploadDeleteFailCount = 0;
+    uploadLastHttpStatus = 0;
+    uploadState = UPLOAD_CONNECTING;
+    uploadStatusText = "CONNECT";
+    setStorageNotice(item.name);
+    refreshUi(true);
+
+    MeshRadioStatus mesh = meshRadioStatus();
+    bool selectedActiveLog = logFile && item.path == logPath;
+    bool selectedActiveMesh = mesh.logOpen && item.path == meshRadioLogPath();
+    prepareForUpload();
+    if (selectedActiveLog || selectedActiveMesh) {
+        item.path = selectedActiveMesh ? meshRadioLogPath() : logPath;
+        item.name = fileNameFromPath(item.path);
+        File refreshed = SD.open(item.path, FILE_READ);
+        if (refreshed) {
+            item.bytes = refreshed.size();
+            refreshed.close();
+        }
+    }
+    bool ok = connectUploadWifi(config.ssid, config.password);
+    if (!uploadCancelRequested && ok) {
+        ok = item.path.endsWith(".MCL") ? uploadMeshToWdg(item.path, config.apiKey)
+                                        : uploadCsvToWdg(item.path, config.apiKey);
+    }
+    bool cancelled = uploadCancelRequested;
+    if (cancelled) {
+        uploadState = UPLOAD_DONE;
+        uploadStatusText = "CANCEL";
+        setStorageNotice("CANCELED");
+    } else if (ok) {
+        ++uploadSuccessCount;
+        uploadState = UPLOAD_DONE;
+        uploadStatusText = uploadDeleteFailCount ? "KEPT" : "DONE";
+        setStorageNotice(uploadDeleteFailCount ? "UPLOAD OK/KEPT" : "UPLOADED");
+    } else {
+        ++uploadFailCount;
+        uploadState = UPLOAD_ERROR;
+        uploadStatusText = "ERROR";
+        setStorageNotice("FAILED");
+    }
+
+    uploadRunning = false;
+    uploadMode = false;
+    storageActionMode = false;
+    WiFi.disconnect(false, true);
+    restoreCaptureRadio();
+    invalidateStorageList();
+    loadStorageFileList(true);
+    refreshUi(true);
+    Serial.printf("WDG selected upload path=%s ok=%s canceled=%s\n", item.path.c_str(),
+                  ok ? "yes" : "no", cancelled ? "yes" : "no");
+    uploadCancelRequested = false;
+}
+
+void deleteSelectedStorageFile() {
+    if (advNodeWritesPending() || !recoverNodeWrites("/sd/wardrive")) {
+        setStorageNotice("WRITER BUSY");
+        return;
+    }
+    if (advNodeWritesPending() || wardriveStarted) {
+        setStorageNotice("STOP WD FIRST");
+        return;
+    }
+    loadStorageFileList();
+    if (storageIndexRunning || storageIndexStartPending || storageListDirty) {
+        setStorageNotice("INDEXING");
+        refreshUi(true);
+        return;
+    }
+    if (!sdReady || storageFileCount == 0 || storageSelectedIndex >= storageFileCount) {
+        setStorageNotice("NO FILE");
+        return;
+    }
+
+    StorageFileItem item = storageFiles[storageSelectedIndex];
+    MeshRadioStatus mesh = meshRadioStatus();
+    if ((logFile && item.path == logPath) || (mesh.logOpen && item.path == meshRadioLogPath())) {
+        uploadState = UPLOAD_ERROR;
+        uploadStatusText = "ACTIVE";
+        setStorageNotice("ACTIVE LOG");
+        refreshUi(true);
+        Serial.printf("Storage delete blocked active path=%s\n", item.path.c_str());
+        return;
+    }
+
+    String markerPath = wdgMarkerPath(item.path);
+    if (SD.exists(markerPath)) {
+        SD.remove(markerPath);
+    }
+    bool ok = SD.remove(item.path);
+    cachedLogStatsValid = false;
+    storageActionMode = false;
+    uploadState = ok ? UPLOAD_DONE : UPLOAD_ERROR;
+    uploadStatusText = ok ? "DELETED" : "ERROR";
+    setStorageNotice(ok ? "DELETED" : "DEL FAIL");
+    invalidateStorageList();
+    loadStorageFileList(true);
+    refreshUi(true);
+    Serial.printf("Storage delete path=%s ok=%s\n", item.path.c_str(), ok ? "yes" : "no");
+}
+
+void deleteAllStorageFiles() {
+    if (advNodeWritesPending() || !recoverNodeWrites("/sd/wardrive")) {
+        setStorageNotice("WRITER BUSY");
+        return;
+    }
+    loadStorageFileList();
+    if (storageIndexRunning || storageIndexStartPending || storageListDirty) {
+        setStorageNotice("INDEXING");
+        refreshUi(true);
+        return;
+    }
+    MeshRadioStatus mesh = meshRadioStatus();
+    if (wardriveStarted || advNodeWritesPending() || logFile || mesh.logOpen) {
+        storageActionMode = false;
+        setStorageNotice("STOP WD FIRST");
+        refreshUi(true);
+        return;
+    }
+    if (!sdReady) {
+        storageActionMode = false;
+        setStorageNotice("NO SD");
+        return;
+    }
+
+    uint32_t deleted = 0;
+    uint32_t failed = 0;
+    while (!failed) {
+        memset(uploadCandidates, 0, sizeof(uploadCandidates));
+        size_t batchCount = 0;
+        bool invalidPath = false;
+        File dir = SD.open("/wardrive");
+        if (!dir || !dir.isDirectory()) {
+            if (dir)
+                dir.close();
+            ++failed;
+            break;
+        }
+        while (batchCount < MAX_PENDING_UPLOAD_FILES) {
+            File entry = dir.openNextFile();
+            if (!entry)
+                break;
+            if (!entry.isDirectory()) {
+                String path = entryPath("/wardrive", entry.name());
+                if (storageLogPath(path) || path.endsWith(".WDG")) {
+                    if (path.length() >= sizeof(uploadCandidates[batchCount].path)) {
+                        invalidPath = true;
+                        entry.close();
+                        break;
+                    }
+                    path.toCharArray(uploadCandidates[batchCount].path,
+                                     sizeof(uploadCandidates[batchCount].path));
+                    ++batchCount;
+                }
+            }
+            entry.close();
+        }
+        bool moreMayRemain = batchCount == MAX_PENDING_UPLOAD_FILES;
+        dir.close();
+        if (invalidPath) {
+            ++failed;
+            break;
+        }
+        for (size_t i = 0; i < batchCount; ++i) {
+            if (SD.remove(uploadCandidates[i].path))
+                ++deleted;
+            else
+                ++failed;
+            serviceBusyWork(false);
+        }
+        if (!moreMayRemain || batchCount == 0)
+            break;
+    }
+
+    cachedLogStatsValid = false;
+    storageActionMode = false;
+    uploadState = failed ? UPLOAD_ERROR : UPLOAD_DONE;
+    uploadStatusText = failed ? "ERROR" : "DELETED";
+    setStorageNotice(failed ? String("DELETED ") + deleted + " / FAIL " + failed
+                            : String("DELETED ALL ") + deleted);
+    invalidateStorageList();
+    loadStorageFileList(true);
+    refreshUi(true);
+    Serial.printf("Storage delete all deleted=%lu failed=%lu\n",
+                  static_cast<unsigned long>(deleted), static_cast<unsigned long>(failed));
+}
+
+bool clientWriteAll(WiFiClientSecure &client, const uint8_t *data, size_t size) {
+    size_t written = 0;
+    uint32_t lastProgressMs = millis();
+    while (written < size && !uploadCancelRequested) {
+        size_t sent = client.write(data + written, size - written);
+        if (sent > 0) {
+            written += sent;
+            lastProgressMs = millis();
+            serviceBusyWork();
+            continue;
+        }
+        if (!client.connected() || millis() - lastProgressMs > WDG_WRITE_STALL_TIMEOUT_MS) {
+            return false;
+        }
+        serviceBusyWork();
+    }
+    return written == size && !uploadCancelRequested;
+}
+
+bool clientPrintAll(WiFiClientSecure &client, const String &text) {
+    return clientWriteAll(client, reinterpret_cast<const uint8_t *>(text.c_str()), text.length());
+}
+
+bool waitForClientData(WiFiClientSecure &client, uint32_t timeoutMs) {
+    uint32_t startedMs = millis();
+    while (client.connected() && !client.available() && millis() - startedMs < timeoutMs &&
+           !uploadCancelRequested) {
+        serviceBusyWork();
+        delay(9);
+    }
+    return client.available() > 0 && !uploadCancelRequested;
+}
+
+void tlsConnectTask(void *parameter) {
+    TlsConnectJob *job = static_cast<TlsConnectJob *>(parameter);
+    int result = job->client->connect(job->host, job->port, job->timeoutMs);
+    UBaseType_t stackHighWater = uxTaskGetStackHighWaterMark(nullptr);
+    job->result = result;
+    job->stackHighWater = stackHighWater;
+    job->done = true;
+    vTaskDelete(nullptr);
+}
+
+bool connectTlsCooperatively(WiFiClientSecure &client, const char *host, uint16_t port,
+                             uint32_t timeoutMs) {
+    // Certificates require a sane UTC clock. Fail closed if NTP has not set it.
+    configTime(0, 0, "pool.ntp.org");
+    uint32_t clockStart = millis();
+    while (time(nullptr) < 1767225600 && millis() - clockStart < 10000 && !uploadCancelRequested)
+        serviceBusyWork();
+    if (time(nullptr) < 1767225600 || uploadCancelRequested)
+        return false;
+    tlsConnectJob.client = &client;
+    tlsConnectJob.host = host;
+    tlsConnectJob.port = port;
+    tlsConnectJob.timeoutMs = timeoutMs;
+    tlsConnectJob.result = 0;
+    tlsConnectJob.stackHighWater = 0;
+    tlsConnectJob.done = false;
+
+    uint32_t startedMs = millis();
+    BaseType_t created = xTaskCreate(tlsConnectTask, "wdg_tls", WDG_TLS_TASK_STACK_BYTES,
+                                     &tlsConnectJob, WDG_TLS_TASK_PRIORITY, nullptr);
+    if (created != pdPASS) {
+        Serial.printf("WDG TLS worker start failed free_heap=%lu\n",
+                      static_cast<unsigned long>(ESP.getFreeHeap()));
+        return false;
+    }
+
+    while (!tlsConnectJob.done) {
+        serviceBusyWork();
+        delay(9);
+    }
+
+    bool connected = tlsConnectJob.result > 0 && !uploadCancelRequested;
+    Serial.printf(
+        "WDG TLS result=%s elapsed_ms=%lu stack_high_water=%u canceled=%s\n",
+        connected ? "connected" : "failed", static_cast<unsigned long>(millis() - startedMs),
+        static_cast<unsigned>(tlsConnectJob.stackHighWater), uploadCancelRequested ? "yes" : "no");
+    return connected;
+}
+
+bool startControlledWifiJoin(const String &ssid, const String &password, const LinkTarget &target,
+                             bool bindTarget, bool pmfCapable, wifi_auth_mode_t authThreshold,
+                             const char *attemptName) {
+    wifi_config_t wifiConfig;
+    memset(&wifiConfig, 0, sizeof(wifiConfig));
+    ssid.toCharArray(reinterpret_cast<char *>(wifiConfig.sta.ssid), sizeof(wifiConfig.sta.ssid));
+    password.toCharArray(reinterpret_cast<char *>(wifiConfig.sta.password),
+                         sizeof(wifiConfig.sta.password));
+    wifiConfig.sta.scan_method = WIFI_ALL_CHANNEL_SCAN;
+    wifiConfig.sta.sort_method = WIFI_CONNECT_AP_BY_SIGNAL;
+    wifiConfig.sta.threshold.rssi = -90;
+    wifiConfig.sta.threshold.authmode = authThreshold;
+    wifiConfig.sta.pmf_cfg.capable = pmfCapable;
+    wifiConfig.sta.pmf_cfg.required = false;
+#ifdef WPA3_SAE_PWE_BOTH
+    wifiConfig.sta.sae_pwe_h2e = WPA3_SAE_PWE_BOTH;
+#else
+    wifiConfig.sta.sae_pwe_h2e = WPA3_SAE_PWE_UNSPECIFIED;
+#endif
+#ifdef CONFIG_ESP_WIFI_WPA3_COMPATIBLE_SUPPORT
+    wifiConfig.sta.disable_wpa3_compatible_mode = 0;
+#endif
+    wifiConfig.sta.failure_retry_cnt = 3;
+    wifiConfig.sta.btm_enabled = 0;
+    wifiConfig.sta.mbo_enabled = 0;
+    wifiConfig.sta.rm_enabled = 0;
+
+    if (bindTarget && target.found && target.channel > 0) {
+        wifiConfig.sta.channel = static_cast<uint8_t>(target.channel);
+        wifiConfig.sta.bssid_set = true;
+        memcpy(wifiConfig.sta.bssid, target.bssid, sizeof(wifiConfig.sta.bssid));
+    }
+
+    esp_err_t storageErr = esp_wifi_set_storage(WIFI_STORAGE_RAM);
+    esp_err_t configErr = esp_wifi_set_config(WIFI_IF_STA, &wifiConfig);
+    esp_err_t connectErr = configErr == ESP_OK ? esp_wifi_connect() : ESP_FAIL;
+    Serial.printf(
+        "WiFi idf join attempt=%s ssid=%s target=%s channel=%d auth=%s storage=%s config=%s "
+        "connect=%s pmf=%s btm=off mbo=off threshold=%s\n",
+        attemptName, ssid.c_str(), wifiConfig.sta.bssid_set ? "bssid" : "auto",
+        wifiConfig.sta.channel, target.found ? authModeName(target.auth).c_str() : "unknown",
+        esp_err_to_name(storageErr), esp_err_to_name(configErr), esp_err_to_name(connectErr),
+        pmfCapable ? "optional" : "off", authModeName(wifiConfig.sta.threshold.authmode).c_str());
+    return configErr == ESP_OK && connectErr == ESP_OK;
+}
+
+bool waitForWifiConnect(uint32_t timeoutMs) {
+    uint32_t startedMs = millis();
+    while (WiFi.status() != WL_CONNECTED && millis() - startedMs < timeoutMs &&
+           !uploadCancelRequested) {
+        serviceBusyWork();
+        delay(24);
+    }
+    return WiFi.status() == WL_CONNECTED;
+}
+
+void resetWifiStaForJoin() {
+    WiFi.disconnect(false, true);
+    esp_wifi_disconnect();
+    uint32_t startedMs = millis();
+    while (millis() - startedMs < 500 && WiFi.status() == WL_IDLE_STATUS &&
+           !uploadCancelRequested) {
+        serviceBusyWork();
+        delay(10);
+    }
+    delay(80);
+    WiFi.mode(WIFI_STA);
+    applyWifiCompatibilityMode();
+}
+
+bool startSimpleWifiJoin(const String &ssid, const String &password) {
+    WiFi.persistent(false);
+    WiFi.setAutoReconnect(false);
+    WiFi.setSleep(false);
+    WiFi.setMinSecurity(password.length() == 0 ? WIFI_AUTH_OPEN : WIFI_AUTH_WPA_PSK);
+    WiFi.setScanMethod(WIFI_ALL_CHANNEL_SCAN);
+    WiFi.setSortMethod(WIFI_CONNECT_AP_BY_SIGNAL);
+    wl_status_t status = password.length() == 0 ? WiFi.begin(ssid.c_str(), nullptr)
+                                                : WiFi.begin(ssid.c_str(), password.c_str());
+    Serial.printf("WiFi simple join ssid=%s status=%d min_security=%s scan=all sort=signal\n",
+                  ssid.c_str(), static_cast<int>(status),
+                  password.length() == 0 ? "OPEN" : "WPA_PSK");
+    return status != WL_CONNECT_FAILED;
+}
+
+bool connectUploadWifi(const String &ssid, const String &password) {
+    LinkTarget target;
+    return connectUploadWifi(ssid, password, target);
+}
+
+bool connectUploadWifi(const String &ssid, const String &password, const LinkTarget &target) {
+    uploadState = UPLOAD_CONNECTING;
+    uploadStatusText = "CONNECT";
+    refreshUi(true);
+
+    clearWifiDisconnectReason();
+    WiFi.persistent(false);
+    WiFi.mode(WIFI_STA);
+    applyWifiCompatibilityMode();
+    bool ok = false;
+
+    clearWifiDisconnectReason();
+    resetWifiStaForJoin();
+    if (uploadCancelRequested) {
+        return false;
+    }
+    clearWifiDisconnectReason();
+    wifiJoinActive = true;
+    bool started = startSimpleWifiJoin(ssid, password);
+    ok = started && waitForWifiConnect(WIFI_CONNECT_TIMEOUT_MS);
+    wifiJoinActive = false;
+    uint8_t simpleReason = meaningfulWifiFailureReason();
+    Serial.printf("WiFi simple join result ok=%s status=%d reason=%u name=%s ip=%s\n",
+                  ok ? "yes" : "no", static_cast<int>(WiFi.status()), simpleReason,
+                  wifiReasonName(simpleReason), ok ? WiFi.localIP().toString().c_str() : "none");
+
+    LinkTarget joinTarget = target;
+    if (!ok && !uploadCancelRequested && !joinTarget.found) {
+        joinTarget = scanForLinkSsid(ssid);
+    }
+
+    size_t targetAttempts = linkTargetCount > 0 ? min(linkTargetCount, static_cast<size_t>(2))
+                                                : (joinTarget.found ? 1 : 0);
+    for (size_t targetIndex = 0; targetIndex < targetAttempts && !ok && !uploadCancelRequested;
+         ++targetIndex) {
+        LinkTarget tryTarget = linkTargetCount > 0 ? linkTargets[targetIndex] : joinTarget;
+        clearWifiDisconnectReason();
+        resetWifiStaForJoin();
+        clearWifiDisconnectReason();
+        wifiJoinActive = true;
+        started = startControlledWifiJoin(ssid, password, tryTarget, true, true,
+                                          tryTarget.auth == WIFI_AUTH_OPEN ? WIFI_AUTH_OPEN
+                                                                           : WIFI_AUTH_WPA_PSK,
+                                          "bssid-compatible");
+        ok = started && waitForWifiConnect(WIFI_FALLBACK_CONNECT_TIMEOUT_MS);
+        wifiJoinActive = false;
+        uint8_t reason = meaningfulWifiFailureReason();
+        Serial.printf("WiFi idf join result target=%u attempt=bssid-compatible ok=%s status=%d "
+                      "reason=%u name=%s\n",
+                      static_cast<unsigned>(targetIndex), ok ? "yes" : "no",
+                      static_cast<int>(WiFi.status()), reason, wifiReasonName(reason));
+    }
+
+    if (!ok && !uploadCancelRequested) {
+        LinkTarget autoTarget = joinTarget;
+        autoTarget.found = false;
+        autoTarget.channel = 0;
+        clearWifiDisconnectReason();
+        resetWifiStaForJoin();
+        clearWifiDisconnectReason();
+        wifiJoinActive = true;
+        started = startControlledWifiJoin(
+            ssid, password, autoTarget, false, true,
+            password.length() == 0 ? WIFI_AUTH_OPEN : WIFI_AUTH_WPA_PSK, "auto-compatible");
+        ok = started && waitForWifiConnect(WIFI_FALLBACK_CONNECT_TIMEOUT_MS);
+        wifiJoinActive = false;
+        uint8_t reason = meaningfulWifiFailureReason();
+        Serial.printf("WiFi idf join result target=auto attempt=auto-compatible ok=%s status=%d "
+                      "reason=%u name=%s\n",
+                      ok ? "yes" : "no", static_cast<int>(WiFi.status()), reason,
+                      wifiReasonName(reason));
+    }
+
+    Serial.printf("WiFi link ssid=%s result=%s status=%d ip=%s\n", ssid.c_str(),
+                  ok ? "connected" : "failed", static_cast<int>(WiFi.status()),
+                  ok ? WiFi.localIP().toString().c_str() : "none");
+    if (!ok) {
+        uint8_t reason = meaningfulWifiFailureReason();
+        Serial.printf("WiFi link failure detail saw_disconnect=%s reason=%u name=%s age_ms=%lu\n",
+                      sawWifiDisconnect ? "yes" : "no", reason, wifiReasonName(reason),
+                      firstWifiJoinFailureMs == 0
+                          ? 0UL
+                          : static_cast<unsigned long>(millis() - firstWifiJoinFailureMs));
+    }
+    return ok;
+}
+
+LinkConfig loadLinkConfig() {
+    LinkConfig config;
+    config.ssid = WIFI_SSID_FALLBACK;
+    config.password = WIFI_PASSWORD_FALLBACK;
+    config.apiKey = WDG_API_KEY_FALLBACK;
+
+    const char *ssidSource = "firmware";
+    const char *passwordSource = "firmware";
+    const char *apiKeySource = "firmware";
+    if (ALLOW_SD_LINK_CONFIG) {
+        String sdSsid = readSdTextFile(WIFI_SSID_PATH);
+        String sdPassword = readSdTextFile(WIFI_PASSWORD_PATH);
+        String sdApiKey = readSdTextFile(WDG_API_KEY_PATH);
+        if (sdSsid.length() > 0) {
+            config.ssid = sdSsid;
+            ssidSource = "sd";
+        }
+        if (sdPassword.length() > 0) {
+            config.password = sdPassword;
+            passwordSource = "sd";
+        }
+        if (sdApiKey.length() > 0) {
+            config.apiKey = sdApiKey;
+            apiKeySource = "sd";
+        }
+    }
+
+    Serial.printf("Link config ssid_source=%s password_source=%s password_len=%u api_key_source=%s "
+                  "api_key_present=%s sd_override=%s\n",
+                  ssidSource, passwordSource, static_cast<unsigned>(config.password.length()),
+                  apiKeySource, config.apiKey.length() ? "yes" : "no",
+                  ALLOW_SD_LINK_CONFIG ? "enabled" : "disabled");
+    return config;
+}
+
+bool pauseRadiosForLinkTest() {
+    advNodesSet(false);
+    stopCaptureScan();
+    shutdownBleScanner();
+    bool resumeMesh = meshRadioSuspend();
+    meshRadioCloseLog();
+    return resumeMesh;
+}
+
+void clearLinkTargets() {
+    linkTargetCount = 0;
+    for (size_t i = 0; i < MAX_LINK_TARGETS; ++i) {
+        linkTargets[i] = LinkTarget();
+    }
+}
+
+void addLinkTarget(const LinkTarget &candidate) {
+    size_t insertAt = linkTargetCount;
+    for (size_t i = 0; i < linkTargetCount; ++i) {
+        if (candidate.rssi > linkTargets[i].rssi) {
+            insertAt = i;
+            break;
+        }
+    }
+
+    if (insertAt >= MAX_LINK_TARGETS) {
+        return;
+    }
+
+    if (linkTargetCount < MAX_LINK_TARGETS) {
+        ++linkTargetCount;
+    }
+
+    for (size_t i = linkTargetCount - 1; i > insertAt; --i) {
+        linkTargets[i] = linkTargets[i - 1];
+    }
+    linkTargets[insertAt] = candidate;
+}
+
+LinkTarget scanForLinkSsid(const String &ssid) {
+    clearLinkTargets();
+    WiFi.mode(WIFI_STA);
+    applyWifiCompatibilityMode();
+    WiFi.scanDelete();
+    Serial.printf("WiFi link scan target=%s\n", ssid.c_str());
+    int networks = WiFi.scanNetworks(true, true, false, WIFI_LINK_SCAN_DWELL_MS);
+    if (networks == WIFI_SCAN_RUNNING) {
+        uint32_t scanStartedMs = millis();
+        while (millis() - scanStartedMs < WIFI_LINK_SCAN_TIMEOUT_MS && !uploadCancelRequested) {
+            networks = WiFi.scanComplete();
+            if (networks != WIFI_SCAN_RUNNING) {
+                break;
+            }
+            serviceBusyWork();
+            delay(10);
+        }
+    }
+    if (networks == WIFI_SCAN_RUNNING) {
+        esp_wifi_scan_stop();
+        networks = WIFI_SCAN_FAILED;
+    }
+    if (networks < 0) {
+        Serial.printf("WiFi link scan failed result=%d\n", networks);
+        networks = 0;
+    }
+    LinkTarget target;
+    for (int i = 0; i < networks; ++i) {
+        String networkSsid = WiFi.SSID(i);
+        if (networkSsid == ssid || networkSsid.equalsIgnoreCase(ssid)) {
+            LinkTarget candidate;
+            candidate.found = true;
+            candidate.rssi = WiFi.RSSI(i);
+            candidate.channel = WiFi.channel(i);
+            candidate.auth = WiFi.encryptionType(i);
+            const uint8_t *bssid = WiFi.BSSID(i);
+            if (bssid) {
+                memcpy(candidate.bssid, bssid, sizeof(candidate.bssid));
+            }
+            addLinkTarget(candidate);
+            Serial.printf("WiFi link match rssi=%d channel=%d auth=%s bssid=%s\n", candidate.rssi,
+                          candidate.channel, authModeName(candidate.auth).c_str(),
+                          WiFi.BSSIDstr(i).c_str());
+        }
+    }
+    if (linkTargetCount > 0) {
+        target = linkTargets[0];
+    }
+    Serial.printf("WiFi link scan result=%s networks=%d rssi=%d channel=%d auth=%s "
+                  "bssid=%02x:%02x:%02x:%02x:%02x:%02x\n",
+                  target.found ? "found" : "missing", networks, target.found ? target.rssi : 0,
+                  target.channel, target.found ? authModeName(target.auth).c_str() : "none",
+                  target.bssid[0], target.bssid[1], target.bssid[2], target.bssid[3],
+                  target.bssid[4], target.bssid[5]);
+    for (size_t i = 0; i < linkTargetCount; ++i) {
+        Serial.printf(
+            "WiFi link target[%u] rssi=%d channel=%d auth=%s bssid=%02x:%02x:%02x:%02x:%02x:%02x\n",
+            static_cast<unsigned>(i), linkTargets[i].rssi, linkTargets[i].channel,
+            authModeName(linkTargets[i].auth).c_str(), linkTargets[i].bssid[0],
+            linkTargets[i].bssid[1], linkTargets[i].bssid[2], linkTargets[i].bssid[3],
+            linkTargets[i].bssid[4], linkTargets[i].bssid[5]);
+    }
+    WiFi.scanDelete();
+    return target;
+}
+
+void testWifiLink() {
+    uploadCancelRequested = false;
+    uploadRunning = true;
+    invalidateStorageList();
+    LinkConfig config = loadLinkConfig();
+    setScreen(SCREEN_STORAGE);
+    uploadMode = true;
+    uploadState = UPLOAD_CONNECTING;
+    uploadStatusText = "CONNECT";
+    uploadLastHttpStatus = 0;
+    refreshUi(true);
+
+    if (config.ssid.length() == 0) {
+        uploadState = UPLOAD_ERROR;
+        uploadStatusText = ui_missing_upload_config(false, true);
+        setStorageNotice(uploadStatusText);
+        uploadRunning = false;
+        uploadMode = false;
+        Serial.println("WiFi link test failed reason=missing_ssid");
+        refreshUi(true);
+        return;
+    }
+
+    bool resumeMesh = pauseRadiosForLinkTest();
+    bool wifiOk = connectUploadWifi(config.ssid, config.password);
+    bool tlsOk = false;
+    if (wifiOk && !uploadCancelRequested) {
+        uploadStatusText = "TLS";
+        setStorageNotice("WDG HANDSHAKE");
+        refreshUi(true);
+        WardriverSecureClient probe;
+        probe.setCACertBundle(trustRoots, trustRootsEnd - trustRoots);
+        probe.setHandshakeTimeout(WDG_TLS_CONNECT_TIMEOUT_MS / 1000UL);
+        tlsOk = connectTlsCooperatively(probe, WDG_UPLOAD_HOST, WDG_UPLOAD_PORT,
+                                        WDG_TLS_CONNECT_TIMEOUT_MS);
+        probe.stop();
+    }
+
+    if (uploadCancelRequested) {
+        uploadState = UPLOAD_DONE;
+        uploadStatusText = "CANCEL";
+        setStorageNotice("CANCELED");
+        Serial.println("WDG link test result=canceled");
+    } else if (wifiOk && tlsOk) {
+        uploadState = UPLOAD_DONE;
+        uploadStatusText = "LINK OK";
+        setStorageNotice("WDG LINK OK");
+        Serial.printf("WDG link test result=connected ssid=%s ip=%s rssi=%d host=%s port=%u\n",
+                      config.ssid.c_str(), WiFi.localIP().toString().c_str(), WiFi.RSSI(),
+                      WDG_UPLOAD_HOST, WDG_UPLOAD_PORT);
+    } else {
+        uploadState = UPLOAD_ERROR;
+        uploadStatusText = wifiOk ? "TLS" : "WIFI";
+        setStorageNotice(wifiOk ? "TLS FAILED" : "WIFI FAILED");
+        Serial.printf("WDG link test result=failed phase=%s ssid=%s status=%d\n",
+                      wifiOk ? "tls" : "wifi", config.ssid.c_str(),
+                      static_cast<int>(WiFi.status()));
+    }
+
+    WiFi.disconnect(false, true);
+    uploadRunning = false;
+    uploadMode = false;
+    restoreCaptureRadio();
+    meshRadioResume(resumeMesh);
+    refreshUi(true);
+    uploadCancelRequested = false;
+}
+
+uint32_t jsonUnsignedValue(const String &body, const char *key, uint32_t fallback) {
+    String needle = "\"" + String(key) + "\"";
+    int keyAt = body.indexOf(needle);
+    if (keyAt < 0) {
+        return fallback;
+    }
+    int colonAt = body.indexOf(':', keyAt + needle.length());
+    if (colonAt < 0) {
+        return fallback;
+    }
+    int valueAt = colonAt + 1;
+    while (valueAt < static_cast<int>(body.length()) &&
+           (body[valueAt] == ' ' || body[valueAt] == '\t' || body[valueAt] == '"')) {
+        ++valueAt;
+    }
+    uint32_t value = 0;
+    bool sawDigit = false;
+    while (valueAt < static_cast<int>(body.length()) && body[valueAt] >= '0' &&
+           body[valueAt] <= '9') {
+        sawDigit = true;
+        value = value * 10 + static_cast<uint32_t>(body[valueAt] - '0');
+        ++valueAt;
+    }
+    return sawDigit ? value : fallback;
+}
+
+void waitForUploadRetry(uint32_t seconds) {
+    if (seconds == 0) {
+        return;
+    }
+    uploadStatusText = "WAIT";
+    setStorageNotice("SERVER BUSY");
+    refreshUi(true);
+    uint32_t startedMs = millis();
+    uint32_t waitMs = seconds * 1000UL;
+    while (millis() - startedMs < waitMs && !uploadCancelRequested) {
+        serviceBusyWork();
+        delay(9);
+    }
+}
+
+void appendJsonString(String &json, const char *value) {
+    json += '"';
+    for (const uint8_t *p = reinterpret_cast<const uint8_t *>(value); p && *p; ++p) {
+        if (*p == '"' || *p == '\\') {
+            json += '\\';
+            json += static_cast<char>(*p);
+        } else if (*p >= 0x20) {
+            json += static_cast<char>(*p);
+        }
+    }
+    json += '"';
+}
+
+String meshRecordJson(const mesh_wdg_record &record) {
+    String json;
+    json.reserve(360);
+    json += "{\"node_id\":";
+    appendJsonString(json, record.node_id);
+    json += ",\"node_type\":";
+    appendJsonString(json, record.node_type);
+    json += ",\"name\":";
+    appendJsonString(json, record.name);
+    json += ",\"lat\":";
+    json += String(record.latitude, 6);
+    json += ",\"lon\":";
+    json += String(record.longitude, 6);
+    json += ",\"rssi\":";
+    json += String(record.rssi, 1);
+    json += ",\"first_seen\":";
+    appendJsonString(json, record.first_seen);
+    json += ",\"type\":\"MESHCORE\",\"network\":\"meshcore\",\"public_key\":";
+    appendJsonString(json, record.public_key);
+    json += ",\"path_hops\":";
+    json += String(record.path_hops);
+    json += ",\"path_length\":";
+    json += String(record.path_length);
+    json += '}';
+    return json;
+}
+
+bool buildMeshEnvelope(const String &records, const String &apiKey, String &envelope) {
+    String payload;
+    payload.reserve(records.length() + 52);
+    payload = "{\"networks\":[],\"aircraft\":[],\"meshcore_nodes\":[";
+    payload += records;
+    payload += "]}";
+
+    size_t encodedCapacity = ((payload.length() + 2) / 3) * 4 + 1;
+    unsigned char *encoded = static_cast<unsigned char *>(malloc(encodedCapacity));
+    if (!encoded)
+        return false;
+    size_t encodedLength = 0;
+    int base64Result = mbedtls_base64_encode(
+        encoded, encodedCapacity, &encodedLength,
+        reinterpret_cast<const unsigned char *>(payload.c_str()), payload.length());
+    if (base64Result != 0 || encodedLength >= encodedCapacity) {
+        free(encoded);
+        return false;
+    }
+    encoded[encodedLength] = 0;
+    String data(reinterpret_cast<char *>(encoded));
+    free(encoded);
+
+    uint8_t nonceBytes[8];
+    esp_fill_random(nonceBytes, sizeof(nonceBytes));
+    static const char hex[] = "0123456789abcdef";
+    char nonce[17];
+    for (size_t i = 0; i < sizeof(nonceBytes); ++i) {
+        nonce[i * 2] = hex[nonceBytes[i] >> 4];
+        nonce[i * 2 + 1] = hex[nonceBytes[i] & 0x0f];
+    }
+    nonce[16] = 0;
+
+    String signedText(nonce);
+    signedText += data;
+    uint8_t digest[32];
+    const mbedtls_md_info_t *info = mbedtls_md_info_from_type(MBEDTLS_MD_SHA256);
+    if (!info || mbedtls_md_hmac(info, reinterpret_cast<const unsigned char *>(apiKey.c_str()),
+                                 apiKey.length(),
+                                 reinterpret_cast<const unsigned char *>(signedText.c_str()),
+                                 signedText.length(), digest) != 0)
+        return false;
+    char signature[65];
+    for (size_t i = 0; i < sizeof(digest); ++i) {
+        signature[i * 2] = hex[digest[i] >> 4];
+        signature[i * 2 + 1] = hex[digest[i] & 0x0f];
+    }
+    signature[64] = 0;
+    memset(digest, 0, sizeof(digest));
+
+    envelope.remove(0);
+    envelope.reserve(data.length() + 120);
+    envelope = "{\"data\":\"";
+    envelope += data;
+    envelope += "\",\"nonce\":\"";
+    envelope += nonce;
+    envelope += "\",\"sig\":\"";
+    envelope += signature;
+    envelope += "\"}";
+    return true;
+}
+
+bool postMeshBatch(const String &records, uint8_t recordCount, const String &apiKey) {
+    for (uint8_t attempt = 1; attempt <= WDG_UPLOAD_MAX_ATTEMPTS && !uploadCancelRequested;
+         ++attempt) {
+        String body;
+        if (!buildMeshEnvelope(records, apiKey, body)) {
+            Serial.println("WDG mesh envelope allocation/HMAC failed");
+            return false;
+        }
+
+        uploadState = UPLOAD_SENDING;
+        uploadStatusText = String("MESH ") + recordCount;
+        refreshUi(true);
+        WardriverSecureClient client;
+        client.setCACertBundle(trustRoots, trustRootsEnd - trustRoots);
+        client.setHandshakeTimeout(WDG_TLS_CONNECT_TIMEOUT_MS / 1000UL);
+        bool connected = connectTlsCooperatively(client, WDG_UPLOAD_HOST, WDG_UPLOAD_PORT,
+                                                 WDG_TLS_CONNECT_TIMEOUT_MS);
+        client.setIoTimeout(WDG_SOCKET_IO_TIMEOUT_MS);
+        bool sent = false;
+        bool responseReady = false;
+        int httpStatus = 0;
+        uint32_t retryAfterHeader = 0;
+        String bodyPreview;
+        bodyPreview.reserve(512);
+
+        if (connected) {
+            String request;
+            request.reserve(apiKey.length() + 240);
+            request += "POST ";
+            request += WDG_MESH_UPLOAD_PATH;
+            request += " HTTP/1.1\r\nHost: ";
+            request += WDG_UPLOAD_HOST;
+            request += "\r\nUser-Agent: ADVWardriver/0.3\r\nAccept: "
+                       "application/json\r\nConnection: close\r\nX-API-Key: ";
+            request += apiKey;
+            request += "\r\nContent-Type: application/json\r\nContent-Length: ";
+            request += body.length();
+            request += "\r\n\r\n";
+            sent = clientPrintAll(client, request) && clientPrintAll(client, body);
+            client.flush();
+        }
+        if (connected && sent)
+            responseReady = waitForClientData(client, WDG_UPLOAD_TIMEOUT_MS);
+        if (responseReady) {
+            String statusLine = client.readStringUntil('\n');
+            statusLine.trim();
+            int firstSpace = statusLine.indexOf(' ');
+            int secondSpace = statusLine.indexOf(' ', firstSpace + 1);
+            httpStatus = firstSpace >= 0 ? statusLine
+                                               .substring(firstSpace + 1, secondSpace > firstSpace
+                                                                              ? secondSpace
+                                                                              : statusLine.length())
+                                               .toInt()
+                                         : 0;
+            bool inHeaders = true;
+            uint32_t startedMs = millis();
+            while ((client.connected() || client.available()) && millis() - startedMs < 8000 &&
+                   !uploadCancelRequested) {
+                if (!client.available()) {
+                    serviceBusyWork();
+                    delay(9);
+                    continue;
+                }
+                String line = client.readStringUntil('\n');
+                if (inHeaders) {
+                    String header = line;
+                    header.trim();
+                    if (!header.length())
+                        inHeaders = false;
+                    else {
+                        String lower = header;
+                        lower.toLowerCase();
+                        if (lower.startsWith("retry-after:"))
+                            retryAfterHeader = header.substring(header.indexOf(':') + 1).toInt();
+                    }
+                } else if (bodyPreview.length() < 512) {
+                    bodyPreview += line.substring(0, 512 - bodyPreview.length());
+                }
+            }
+        }
+        client.stop();
+        uploadLastHttpStatus = httpStatus;
+        bool duplicate = httpStatus == 409 && bodyPreview.indexOf("duplicate_upload") >= 0;
+        bool accepted =
+            httpStatus >= 200 && httpStatus < 300 && bodyPreview.indexOf("\"ok\":false") < 0;
+        bool success = accepted || duplicate;
+        Serial.printf("WDG mesh batch records=%u attempt=%u http=%d ok=%s body=%s\n", recordCount,
+                      attempt, httpStatus, success ? "yes" : "no", bodyPreview.c_str());
+        if (success)
+            return true;
+        if (uploadCancelRequested)
+            return false;
+        bool retryable = httpStatus == 0 || httpStatus == 408 || httpStatus == 425 ||
+                         httpStatus == 429 || httpStatus >= 500;
+        if (!retryable || attempt >= WDG_UPLOAD_MAX_ATTEMPTS)
+            return false;
+        uint32_t retrySeconds = retryAfterHeader;
+        if (!retrySeconds)
+            retrySeconds = jsonUnsignedValue(bodyPreview, "retry_after", 0);
+        if (!retrySeconds)
+            retrySeconds = WDG_UPLOAD_RETRY_SECONDS * attempt;
+        if (retrySeconds > WDG_UPLOAD_MAX_RETRY_SECONDS)
+            retrySeconds = WDG_UPLOAD_MAX_RETRY_SECONDS;
+        waitForUploadRetry(retrySeconds);
+    }
+    return false;
+}
+
+bool uploadMeshToWdg(const String &meshPath, const String &apiKey) {
+    File file = SD.open(meshPath, FILE_READ);
+    if (!file)
+        return false;
+    String magic = file.readStringUntil('\n');
+    magic.trim();
+    file.readStringUntil('\n'); // Column header; v1 and v2 share fields 0-10.
+    if (!magic.startsWith("CardputerADV-MeshCore-")) {
+        file.close();
+        Serial.printf("WDG mesh rejected unknown file path=%s\n", meshPath.c_str());
+        return false;
+    }
+
+    String records;
+    records.reserve(4800);
+    uint8_t batchCount = 0;
+    uint32_t eligible = 0;
+    uint32_t skipped = 0;
+    uint32_t batches = 0;
+    while (file.available() && !uploadCancelRequested) {
+        String line = file.readStringUntil('\n');
+        mesh_wdg_record record;
+        if (!mesh_parse_mcl_row(line.c_str(), &record)) {
+            ++skipped;
+            continue;
+        }
+        String recordJson = meshRecordJson(record);
+        if (batchCount)
+            records += ',';
+        records += recordJson;
+        ++batchCount;
+        ++eligible;
+        if (batchCount >= WDG_MESH_BATCH_RECORDS) {
+            if (!postMeshBatch(records, batchCount, apiKey)) {
+                file.close();
+                return false;
+            }
+            ++batches;
+            records.remove(0);
+            batchCount = 0;
+        }
+        serviceBusyWork(false);
+    }
+    file.close();
+    if (uploadCancelRequested)
+        return false;
+    if (batchCount) {
+        if (!postMeshBatch(records, batchCount, apiKey))
+            return false;
+        ++batches;
+    }
+    Serial.printf("WDG mesh file path=%s eligible=%lu skipped=%lu batches=%lu\n", meshPath.c_str(),
+                  static_cast<unsigned long>(eligible), static_cast<unsigned long>(skipped),
+                  static_cast<unsigned long>(batches));
+    int markerStatus = eligible ? uploadLastHttpStatus : 204;
+    if (!markWdgUploaded(meshPath, markerStatus))
+        return false;
+    if (AUTO_DELETE_UPLOADED_CSV && !deleteUploadedLocalCopy(meshPath)) {
+        ++uploadDeleteFailCount;
+    }
+    return true;
+}
+
+bool uploadCsvToWdg(const String &csvPath, const String &apiKey) {
+    for (uint8_t attempt = 1; attempt <= WDG_UPLOAD_MAX_ATTEMPTS && !uploadCancelRequested;
+         ++attempt) {
+        File file = SD.open(csvPath, FILE_READ);
+        if (!file) {
+            uploadLastHttpStatus = 0;
+            Serial.printf("WDG upload open failed path=%s\n", csvPath.c_str());
+            return false;
+        }
+
+        uint32_t fileSize = file.size();
+        if (fileSize <= WIGLE_HEADER_ONLY_BYTES) {
+            file.close();
+            Serial.printf("WDG upload ignored header-only path=%s bytes=%lu\n", csvPath.c_str(),
+                          static_cast<unsigned long>(fileSize));
+            return true;
+        }
+
+        uploadState = UPLOAD_SENDING;
+        uploadStatusText = "TLS";
+        refreshUi(true);
+
+        constexpr const char *boundary = "----c6wardriver7f3a";
+        String filename = fileNameFromPath(csvPath);
+        String head;
+        head.reserve(filename.length() + 112);
+        head += "--";
+        head += boundary;
+        head += "\r\nContent-Disposition: form-data; name=\"file\"; filename=\"";
+        head += filename;
+        head += "\"\r\nContent-Type: text/csv\r\n\r\n";
+        String tail;
+        tail.reserve(strlen(boundary) + 8);
+        tail += "\r\n--";
+        tail += boundary;
+        tail += "--\r\n";
+        uint32_t contentLength = head.length() + fileSize + tail.length();
+
+        WardriverSecureClient client;
+        client.setCACertBundle(trustRoots, trustRootsEnd - trustRoots);
+        client.setHandshakeTimeout(WDG_TLS_CONNECT_TIMEOUT_MS / 1000UL);
+        bool connected = connectTlsCooperatively(client, WDG_UPLOAD_HOST, WDG_UPLOAD_PORT,
+                                                 WDG_TLS_CONNECT_TIMEOUT_MS);
+        // Secure connect stores its timeout in two places; update both so an
+        // individual encrypted write cannot monopolize the UI loop.
+        client.setIoTimeout(WDG_SOCKET_IO_TIMEOUT_MS);
+        bool sent = false;
+        bool responseReady = false;
+        int httpStatus = 0;
+        uint32_t retryAfterHeader = 0;
+        String statusLine;
+        String bodyPreview;
+        bodyPreview.reserve(512);
+
+        if (connected) {
+            String request;
+            request.reserve(apiKey.length() + strlen(boundary) + 224);
+            request += "POST ";
+            request += WDG_UPLOAD_PATH;
+            request += " HTTP/1.1\r\nHost: ";
+            request += WDG_UPLOAD_HOST;
+            request += "\r\nUser-Agent: ADVWardriver/0.2\r\nAccept: "
+                       "application/json\r\nConnection: close\r\nX-API-Key: ";
+            request += apiKey;
+            request += "\r\nContent-Type: multipart/form-data; boundary=";
+            request += boundary;
+            request += "\r\nContent-Length: ";
+            request += contentLength;
+            request += "\r\n\r\n";
+
+            sent = clientPrintAll(client, request) && clientPrintAll(client, head);
+            uint8_t buffer[WDG_UPLOAD_BUFFER_BYTES];
+            uint32_t fileBytesSent = 0;
+            uint8_t lastPercent = 255;
+            uploadStatusText = "0%";
+            refreshUi(true);
+            while (sent && file.available() && !uploadCancelRequested) {
+                int readBytes = file.read(buffer, sizeof(buffer));
+                if (readBytes <= 0) {
+                    sent = false;
+                    break;
+                }
+                sent = clientWriteAll(client, buffer, static_cast<size_t>(readBytes));
+                fileBytesSent += static_cast<uint32_t>(readBytes);
+                uint8_t percent =
+                    static_cast<uint8_t>(min<uint32_t>(100, (fileBytesSent * 100UL) / fileSize));
+                if (percent != lastPercent && (percent == 100 || percent / 5 != lastPercent / 5)) {
+                    lastPercent = percent;
+                    uploadStatusText = String(percent) + "%";
+                    refreshUi();
+                }
+            }
+            sent = sent && clientPrintAll(client, tail);
+            client.flush();
+        }
+        file.close();
+
+        if (connected && sent) {
+            uploadStatusText = "VERIFY";
+            refreshUi(true);
+            responseReady = waitForClientData(client, WDG_UPLOAD_TIMEOUT_MS);
+        }
+        if (responseReady) {
+            statusLine = client.readStringUntil('\n');
+            statusLine.trim();
+            int firstSpace = statusLine.indexOf(' ');
+            int secondSpace = statusLine.indexOf(' ', firstSpace + 1);
+            httpStatus = firstSpace >= 0 ? statusLine
+                                               .substring(firstSpace + 1, secondSpace > firstSpace
+                                                                              ? secondSpace
+                                                                              : statusLine.length())
+                                               .toInt()
+                                         : 0;
+
+            bool inHeaders = true;
+            uint32_t startedMs = millis();
+            while ((client.connected() || client.available()) && millis() - startedMs < 8000 &&
+                   !uploadCancelRequested) {
+                if (!client.available()) {
+                    serviceBusyWork();
+                    delay(9);
+                    continue;
+                }
+                String line = client.readStringUntil('\n');
+                if (inHeaders) {
+                    String header = line;
+                    header.trim();
+                    if (header.length() == 0) {
+                        inHeaders = false;
+                    } else {
+                        String lowerHeader = header;
+                        lowerHeader.toLowerCase();
+                        if (lowerHeader.startsWith("retry-after:")) {
+                            retryAfterHeader = header.substring(header.indexOf(':') + 1).toInt();
+                        }
+                    }
+                } else if (bodyPreview.length() < 512) {
+                    size_t remaining = 512 - bodyPreview.length();
+                    bodyPreview += line.substring(0, remaining);
+                }
+            }
+        }
+        client.stop();
+        uploadLastHttpStatus = httpStatus;
+
+        bool duplicate = httpStatus == 409 && bodyPreview.indexOf("duplicate_upload") >= 0;
+        bool accepted =
+            httpStatus >= 200 && httpStatus < 300 && bodyPreview.indexOf("\"ok\":false") < 0;
+        bool success = accepted || duplicate;
+        Serial.printf("WDG upload path=%s attempt=%u http=%d ok=%s duplicate=%s body=%s\n",
+                      csvPath.c_str(), attempt, httpStatus, success ? "yes" : "no",
+                      duplicate ? "yes" : "no", bodyPreview.c_str());
+        if (success) {
+            markWdgUploaded(csvPath, httpStatus);
+            if (AUTO_DELETE_UPLOADED_CSV) {
+                if (deleteUploadedLocalCopy(csvPath)) {
+                    ++uploadDeleteCount;
+                } else {
+                    ++uploadDeleteFailCount;
+                }
+            }
+            return true;
+        }
+
+        if (uploadCancelRequested) {
+            return false;
+        }
+
+        bool retryable = httpStatus == 0 || httpStatus == 408 || httpStatus == 425 ||
+                         httpStatus == 429 || httpStatus >= 500;
+        if (!retryable || attempt >= WDG_UPLOAD_MAX_ATTEMPTS) {
+            return false;
+        }
+
+        uint32_t retrySeconds = retryAfterHeader;
+        if (retrySeconds == 0) {
+            retrySeconds = jsonUnsignedValue(bodyPreview, "retry_after", 0);
+        }
+        if (retrySeconds == 0) {
+            retrySeconds = WDG_UPLOAD_RETRY_SECONDS * attempt;
+        }
+        if (retrySeconds > WDG_UPLOAD_MAX_RETRY_SECONDS) {
+            retrySeconds = WDG_UPLOAD_MAX_RETRY_SECONDS;
+        }
+        Serial.printf("WDG upload retry path=%s in=%lu seconds\n", csvPath.c_str(),
+                      static_cast<unsigned long>(retrySeconds));
+        waitForUploadRetry(retrySeconds);
+    }
+    return false;
+}
+
+void prepareForUpload() {
+    advNodesSet(false);
+    invalidateStorageList();
+    wardriveStarted = false;
+    wardriveManualPaused = true;
+    meshRadioSuspend();
+    stopCaptureScan();
+    shutdownBleScanner();
+    if (logFile) {
+        finalizeActiveLogFile();
+    }
+    meshRadioCloseLog();
+}
+
+void uploadPendingWdgFiles() {
+    uploadRequested = false;
+    uploadRunning = true;
+    uploadMode = true;
+    uploadCancelRequested = false;
+    uploadSuccessCount = 0;
+    uploadFailCount = 0;
+    uploadDeleteCount = 0;
+    uploadDeleteFailCount = 0;
+    uploadLastHttpStatus = 0;
+    uploadStatusText = "START";
+    setScreen(SCREEN_UPLOADS);
+    refreshUi(true);
+
+    if (!sdReady) {
+        uploadState = UPLOAD_ERROR;
+        uploadStatusText = "NO SD";
+        uploadFailCount = 1;
+        Serial.println("WDG upload failed reason=sd_not_ready");
+        uploadRunning = false;
+        uploadMode = false;
+        refreshUi(true);
+        return;
+    }
+
+    LinkConfig config = loadLinkConfig();
+    if (const char *missing =
+            ui_missing_upload_config(config.ssid.length(), config.apiKey.length())) {
+        uploadState = UPLOAD_ERROR;
+        uploadStatusText = missing;
+        setStorageNotice(missing);
+        uploadFailCount = 1;
+        Serial.printf("WDG upload failed reason=missing_config ssid=%s api_key=%s\n",
+                      config.ssid.length() ? "yes" : "no", config.apiKey.length() ? "yes" : "no");
+        uploadRunning = false;
+        uploadMode = false;
+        refreshUi(true);
+        return;
+    }
+
+    prepareForUpload();
+    UploadQueueStats queueStats;
+    size_t pendingCount = collectPendingWdgFiles(queueStats, AUTO_DELETE_UPLOADED_CSV);
+    uploadDeleteCount += queueStats.cleaned;
+    uploadDeleteFailCount += queueStats.cleanupFailed + queueStats.emptyCleanupFailed;
+    Serial.printf("WDG upload plan csv=%lu mesh=%lu pending=%lu uploaded=%lu cleaned=%lu "
+                  "cleanup_failed=%lu empty=%lu empty_cleaned=%lu empty_failed=%lu overflow=%lu "
+                  "empty_overflow=%lu marker_overflow=%lu\n",
+                  static_cast<unsigned long>(queueStats.csvFiles),
+                  static_cast<unsigned long>(queueStats.meshFiles),
+                  static_cast<unsigned long>(queueStats.pending),
+                  static_cast<unsigned long>(queueStats.uploaded),
+                  static_cast<unsigned long>(queueStats.cleaned),
+                  static_cast<unsigned long>(queueStats.cleanupFailed),
+                  static_cast<unsigned long>(queueStats.headerOnly),
+                  static_cast<unsigned long>(queueStats.emptyCleaned),
+                  static_cast<unsigned long>(queueStats.emptyCleanupFailed),
+                  static_cast<unsigned long>(queueStats.overflow),
+                  static_cast<unsigned long>(queueStats.emptyCleanupOverflow),
+                  static_cast<unsigned long>(queueStats.markerOverflow));
+    if (uploadCancelRequested) {
+        uploadState = UPLOAD_DONE;
+        uploadStatusText = "CANCEL";
+        setStorageNotice("CANCELED");
+        uploadRunning = false;
+        uploadMode = false;
+        restoreCaptureRadio();
+        meshRadioResume(true);
+        invalidateStorageList();
+        refreshUi(true);
+        uploadCancelRequested = false;
+        return;
+    }
+    if (pendingCount == 0) {
+        uploadState = UPLOAD_DONE;
+        uploadStatusText = uploadDeleteFailCount ? "KEPT" : "DONE";
+        bool cleanupDone = uploadDeleteCount > 0 || queueStats.emptyCleaned > 0;
+        setStorageNotice(uploadDeleteFailCount ? "DELETE FAILED"
+                                               : (cleanupDone ? "CLEANUP DONE" : "NOTHING NEW"));
+        uploadRunning = false;
+        uploadMode = false;
+        restoreCaptureRadio();
+        meshRadioResume(true);
+        invalidateStorageList();
+        refreshUi(true);
+        uploadCancelRequested = false;
+        return;
+    }
+
+    if (!connectUploadWifi(config.ssid, config.password)) {
+        uploadState = uploadCancelRequested ? UPLOAD_DONE : UPLOAD_ERROR;
+        uploadStatusText = uploadCancelRequested ? "CANCEL" : "WIFI";
+        setStorageNotice(uploadCancelRequested ? "CANCELED" : "WIFI FAILED");
+        uploadFailCount = uploadCancelRequested ? 0 : 1;
+        uploadRunning = false;
+        uploadMode = false;
+        WiFi.disconnect(false, true);
+        restoreCaptureRadio();
+        meshRadioResume(true);
+        refreshUi(true);
+        uploadCancelRequested = false;
+        return;
+    }
+
+    // TLS needs one large contiguous allocation. The indexed canvas owns 32,400
+    // bytes that are unnecessary while the upload progress page is displayed.
+    releaseUiFramebuffer();
+
+    for (size_t i = 0; i < pendingCount && !uploadCancelRequested; ++i) {
+        String path = uploadCandidates[i].path;
+        uploadStatusText = String(i + 1) + "/" + String(pendingCount);
+        setStorageNotice(fileNameFromPath(path));
+        refreshUi(true);
+        bool ok = path.endsWith(".MCL") ? uploadMeshToWdg(path, config.apiKey)
+                                        : uploadCsvToWdg(path, config.apiKey);
+        if (ok) {
+            ++uploadSuccessCount;
+        } else if (!uploadCancelRequested) {
+            ++uploadFailCount;
+        }
+        refreshUi(true);
+    }
+
+    bool cancelled = uploadCancelRequested;
+    bool moreFilesRemain = queueStats.overflow > 0 || queueStats.emptyCleanupOverflow > 0;
+    uploadState = !cancelled && uploadFailCount ? UPLOAD_ERROR : UPLOAD_DONE;
+    uploadStatusText =
+        cancelled ? "CANCEL"
+                  : (uploadFailCount
+                         ? "ERROR"
+                         : (uploadDeleteFailCount ? "KEPT" : (moreFilesRemain ? "MORE" : "DONE")));
+    setStorageNotice(cancelled ? "CANCELED"
+                               : (uploadFailCount
+                                      ? "SOME FAILED"
+                                      : (uploadDeleteFailCount
+                                             ? "FILES KEPT"
+                                             : (moreFilesRemain ? "RUN AGAIN" : "UPLOAD OK"))));
+    Serial.printf(
+        "WDG upload finished considered=%lu ok=%lu fail=%lu deleted=%lu delete_failed=%lu "
+        "canceled=%s more=%s\n",
+        static_cast<unsigned long>(pendingCount), static_cast<unsigned long>(uploadSuccessCount),
+        static_cast<unsigned long>(uploadFailCount), static_cast<unsigned long>(uploadDeleteCount),
+        static_cast<unsigned long>(uploadDeleteFailCount), cancelled ? "yes" : "no",
+        moreFilesRemain ? "yes" : "no");
+    uploadRunning = false;
+    uploadMode = false;
+    WiFi.disconnect(false, true);
+    restoreCaptureRadio();
+    meshRadioResume(true);
+    restoreUiFramebuffer();
+    refreshUi(true);
+    uploadCancelRequested = false;
+}
+
+void serviceUploadRequest() {
+    if (!uploadRequested || uploadRunning || advNodeWritesPending()) {
+        return;
+    }
+    if (!recoverNodeWrites("/sd/wardrive")) {
+        uploadRequested = false;
+        uploadStatusText = "SD WRITE RETRY";
+        refreshUi(true);
+        return;
+    }
+    uploadPendingWdgFiles();
+}
+
+bool usbWriteAll(const uint8_t *data, size_t size) {
+    size_t written = 0;
+    uint32_t lastProgressMs = millis();
+    while (written < size) {
+        size_t chunkWritten = USB_CONSOLE.write(data + written, size - written);
+        if (chunkWritten > 0) {
+            written += chunkWritten;
+            lastProgressMs = millis();
+            continue;
+        }
+        if (millis() - lastProgressMs > 5000) {
+            return false;
+        }
+        delay(1);
+    }
+    USB_CONSOLE.flush();
+    return true;
+}
+
+bool usbPrintAll(const char *text) {
+    return usbWriteAll(reinterpret_cast<const uint8_t *>(text), strlen(text));
+}
+
+void pauseForSerialDump() {
+    serialDumpLockout = true;
+    uploadMode = true;
+    wardriveStarted = false;
+    wardriveManualPaused = true;
+    meshRadioSuspend();
+    stopCaptureScan();
+    if (logFile) {
+        finalizeActiveLogFile();
+    }
+    meshRadioCloseLog();
+}
+
+void dumpFileToSerial(const String &path) {
+    if (!storageLogPath(path)) {
+        return;
+    }
+
+    File file = SD.open(path, FILE_READ);
+    if (!file) {
+        USB_CONSOLE.printf("###WARDUMP ERROR open %s###\n", path.c_str());
+        return;
+    }
+
+    uint32_t size = file.size();
+    USB_CONSOLE.printf("###WARDUMP FILE %lu %s###\n", static_cast<unsigned long>(size),
+                       path.c_str());
+    uint8_t buffer[64];
+    uint32_t remaining = size;
+    bool readError = false;
+    bool usbError = false;
+    while (remaining > 0) {
+        size_t requestBytes = min(static_cast<size_t>(remaining), sizeof(buffer));
+        int readBytes = file.read(buffer, requestBytes);
+        if (readBytes <= 0) {
+            readError = true;
+            break;
+        }
+        if (!usbWriteAll(buffer, static_cast<size_t>(readBytes))) {
+            usbError = true;
+            break;
+        }
+        remaining -= static_cast<uint32_t>(readBytes);
+        updateDiscoLed();
+        delay(1);
+    }
+    file.close();
+    usbPrintAll("###WARDUMP END_FILE###\n");
+    if (readError) {
+        USB_CONSOLE.printf("###WARDUMP ERROR read %s remaining=%lu###\n", path.c_str(),
+                           static_cast<unsigned long>(remaining));
+    }
+    if (usbError) {
+        USB_CONSOLE.printf("###WARDUMP ERROR usb_write %s remaining=%lu###\n", path.c_str(),
+                           static_cast<unsigned long>(remaining));
+    }
+}
+
+void dumpSdToSerial() {
+    USB_CONSOLE.println("###WARDUMP BEGIN###");
+    if (!sdReady) {
+        USB_CONSOLE.println("###WARDUMP ERROR sd_not_ready###");
+        USB_CONSOLE.println("###WARDUMP END###");
+        uploadMode = false;
+        return;
+    }
+
+    pauseForSerialDump();
+    esp_log_level_set("*", ESP_LOG_NONE);
+    esp_log_level_set("sd_diskio", ESP_LOG_NONE);
+    esp_log_level_set("vfs_fat", ESP_LOG_NONE);
+    File dir = SD.open("/wardrive");
+    if (!dir || !dir.isDirectory()) {
+        USB_CONSOLE.println("###WARDUMP ERROR no_wardrive_dir###");
+        USB_CONSOLE.println("###WARDUMP END###");
+        esp_log_level_set("*", ESP_LOG_ERROR);
+        esp_log_level_set("sd_diskio", ESP_LOG_ERROR);
+        esp_log_level_set("vfs_fat", ESP_LOG_ERROR);
+        uploadMode = false;
+        meshRadioResume(true);
+        return;
+    }
+
+    uint32_t count = 0;
+    while (true) {
+        File entry = dir.openNextFile();
+        if (!entry) {
+            break;
+        }
+        if (!entry.isDirectory()) {
+            String path = entryPath("/wardrive", entry.name());
+            if (storageLogPath(path)) {
+                ++count;
+                entry.close();
+                dumpFileToSerial(path);
+            } else {
+                entry.close();
+            }
+        } else {
+            entry.close();
+        }
+    }
+    dir.close();
+
+    USB_CONSOLE.printf("###WARDUMP COUNT %lu###\n", static_cast<unsigned long>(count));
+    USB_CONSOLE.println("###WARDUMP END###");
+    esp_log_level_set("*", ESP_LOG_ERROR);
+    esp_log_level_set("sd_diskio", ESP_LOG_ERROR);
+    esp_log_level_set("vfs_fat", ESP_LOG_ERROR);
+    uploadMode = false;
+    meshRadioResume(true);
+    dashboardFrameDrawn = false;
+    refreshUi(true);
+}
+
+void runSdSelfTest() {
+    Serial.println("--- SD SELF TEST ---");
+    printStorageStatus();
+    if (!sdReady) {
+        Serial.println("result=fail reason=sd_not_ready");
+        Serial.println("--- END SD SELF TEST ---");
+        return;
+    }
+
+    pauseForSerialDump();
+    if (!SD.exists("/wardrive")) {
+        bool madeDir = SD.mkdir("/wardrive");
+        Serial.printf("mkdir_wardrive=%s\n", madeDir ? "ok" : "fail");
+    }
+
+    if (SD.exists(SD_TEST_PATH))
+        return;
+
+    char payload[1536];
+    for (size_t i = 0; i < sizeof(payload) - 1; ++i) {
+        payload[i] = 'A' + (i % 26);
+    }
+    payload[sizeof(payload) - 1] = '\n';
+    File writeFile = SD.open(SD_TEST_PATH, FILE_WRITE);
+    if (!writeFile) {
+        Serial.printf("result=fail reason=open_write path=%s\n", SD_TEST_PATH);
+        Serial.println("--- END SD SELF TEST ---");
+        uploadMode = false;
+        return;
+    }
+
+    size_t written = writeFile.write(reinterpret_cast<const uint8_t *>(payload), sizeof(payload));
+    writeFile.flush();
+    uint32_t writeSize = writeFile.size();
+    writeFile.close();
+    Serial.printf("write bytes=%u size_after_write=%lu\n", static_cast<unsigned int>(written),
+                  static_cast<unsigned long>(writeSize));
+
+    File readFile = SD.open(SD_TEST_PATH, FILE_READ);
+    if (!readFile) {
+        Serial.printf("result=fail reason=open_read path=%s\n", SD_TEST_PATH);
+        Serial.println("--- END SD SELF TEST ---");
+        uploadMode = false;
+        return;
+    }
+
+    uint32_t readSize = readFile.size();
+    char buffer[65] = {};
+    int readBytes = readFile.read(reinterpret_cast<uint8_t *>(buffer), sizeof(buffer) - 1);
+    readFile.close();
+
+    if (readBytes <= 0) {
+        Serial.printf("result=fail reason=read_returned_%d size_before_read=%lu\n", readBytes,
+                      static_cast<unsigned long>(readSize));
+    } else {
+        buffer[readBytes] = '\0';
+        Serial.printf("read bytes=%d size_before_read=%lu payload=%s", readBytes,
+                      static_cast<unsigned long>(readSize), buffer);
+        Serial.println("result=pass");
+    }
+
+    bool removed = SD.remove(SD_TEST_PATH);
+    Serial.printf("cleanup=%s\n", removed ? "ok" : "fail");
+    uploadMode = false;
+    dashboardFrameDrawn = false;
+    refreshUi(true);
+    Serial.println("--- END SD SELF TEST ---");
+}
+
+bool rowHasCoords(const String &line, bool wigle16) {
+    int typeComma = line.lastIndexOf(',');
+    if (typeComma < 0) {
+        return false;
+    }
+
+    int cursor = typeComma;
+    int commasBack = wigle16 ? 6 : 4;
+    int commas[6] = {-1, -1, -1, -1, -1, -1};
+    for (int i = 0; i < commasBack; ++i) {
+        cursor = line.lastIndexOf(',', cursor - 1);
+        if (cursor < 0) {
+            return false;
+        }
+        commas[i] = cursor;
+    }
+
+    int latitudeComma = wigle16 ? commas[5] : commas[3];
+    int longitudeComma = wigle16 ? commas[4] : commas[2];
+    int altitudeComma = wigle16 ? commas[3] : commas[1];
+    if (latitudeComma < 0 || longitudeComma < 0 || altitudeComma < 0) {
+        return false;
+    }
+
+    String latitude = line.substring(latitudeComma + 1, longitudeComma);
+    String longitude = line.substring(longitudeComma + 1, altitudeComma);
+    latitude.trim();
+    longitude.trim();
+    return latitude.length() > 0 && longitude.length() > 0;
+}
+
+CsvStats readCsvStats(const String &path) {
+    CsvStats stats;
+    File file = SD.open(path, FILE_READ);
+    if (!file) {
+        return stats;
+    }
+
+    stats.ok = true;
+    stats.bytes = file.size();
+    bool wigle16 = false;
+    while (file.available()) {
+        String line = file.readStringUntil('\n');
+        line.trim();
+        if (line.length() == 0) {
+            continue;
+        }
+        ++stats.lines;
+        if (line.startsWith("WigleWifi-")) {
+            wigle16 = line.startsWith("WigleWifi-1.6");
+            continue;
+        }
+        if (line.startsWith("MAC,")) {
+            continue;
+        }
+        ++stats.rows;
+        if (rowHasCoords(line, wigle16)) {
+            ++stats.rowsWithCoords;
+        }
+    }
+    file.close();
+    return stats;
+}
+
+void printCsvStats(const String &path) {
+    CsvStats stats = readCsvStats(path);
+    if (!stats.ok) {
+        Serial.printf("Could not open %s\n", path.c_str());
+        return;
+    }
+    Serial.printf("CSV %s size=%lu lines=%lu rows=%lu rows_with_coords=%lu\n", path.c_str(),
+                  static_cast<unsigned long>(stats.bytes), static_cast<unsigned long>(stats.lines),
+                  static_cast<unsigned long>(stats.rows),
+                  static_cast<unsigned long>(stats.rowsWithCoords));
+}
+
+String entryPath(const char *dirPath, const char *name) {
+    String path = name;
+    if (path.startsWith("/")) {
+        return path;
+    }
+    return String(dirPath) + "/" + path;
+}
+
+LogStats readLogStats() {
+    LogStats stats;
+    stats.sdOk = sdReady;
+    if (!sdReady) {
+        return stats;
+    }
+    if (logFile) {
+        flushLogIfDue(true);
+    }
+
+    File dir = SD.open("/wardrive");
+    if (!dir || !dir.isDirectory()) {
+        return stats;
+    }
+    stats.dirOk = true;
+
+    while (true) {
+        File entry = dir.openNextFile();
+        if (!entry) {
+            break;
+        }
+        if (!entry.isDirectory()) {
+            String path = entryPath("/wardrive", entry.name());
+            if (path.endsWith(".CSV")) {
+                CsvStats fileStats = readCsvStats(path);
+                ++stats.files;
+                stats.bytes += fileStats.bytes;
+                stats.rows += fileStats.rows;
+                stats.rowsWithCoords += fileStats.rowsWithCoords;
+                if (fileStats.bytes >= stats.largestFile.bytes) {
+                    stats.largestPath = path;
+                    stats.largestFile = fileStats;
+                }
+            }
+        }
+        entry.close();
+    }
+    dir.close();
+    return stats;
+}
+
+void printSdLogSummary() {
+    Serial.println("--- SD LOG CHECK ---");
+    printGpsStatus();
+    printWifiStatus();
+    printStorageStatus();
+    LogStats stats = readLogStats();
+    if (!stats.sdOk) {
+        Serial.println("SD not ready");
+        Serial.println("--- END SD LOG CHECK ---");
+        return;
+    }
+
+    if (logFile) {
+        Serial.printf("active_log=%s observations=%lu\n", logPath.c_str(),
+                      static_cast<unsigned long>(observationCount));
+    }
+
+    if (!stats.dirOk) {
+        Serial.println("/wardrive directory missing");
+    } else if (stats.files > 0) {
+        Serial.printf("files=%lu bytes=%lu rows=%lu rows_with_coords=%lu\n",
+                      static_cast<unsigned long>(stats.files),
+                      static_cast<unsigned long>(stats.bytes),
+                      static_cast<unsigned long>(stats.rows),
+                      static_cast<unsigned long>(stats.rowsWithCoords));
+        printCsvStats(stats.largestPath);
+    } else {
+        Serial.println("No WD_*.CSV files found");
+    }
+    Serial.println("--- END SD LOG CHECK ---");
+}
+
+void maintenanceCommand(const String &command) {
+    if (command.startsWith("SET_SSID=")) {
+        provisionSdCredential("ssid", WIFI_SSID_PATH, command.substring(9), 32);
+    } else if (command.startsWith("SET_PASSWORD=")) {
+        provisionSdCredential("password", WIFI_PASSWORD_PATH, command.substring(13), 64);
+    } else if (command.startsWith("SET_WDG_KEY=")) {
+        provisionSdCredential("wdg_key", WDG_API_KEY_PATH, command.substring(12), 128);
+    } else if (command == "BACKUP_CONFIG") {
+        Serial.printf("BACKUP_CONFIG result=%s\n", saveConfigBackup() ? "OK" : "FAILED");
+    } else if (command == "RESTORE_CONFIG") {
+        Serial.printf("RESTORE_CONFIG result=%s\n", restoreConfigBackup() ? "OK" : "FAILED");
+    } else if (command.startsWith("RESTORE_CLUSTER=")) {
+        bool ok = advNodesRestoreConfigBase64(command.c_str() + 16);
+        Serial.printf("RESTORE_CLUSTER result=%s reboot=%u\n", ok ? "OK" : "FAILED", ok);
+        if (ok) {
+            delay(100);
+            ESP.restart();
+        }
+    } else if (command.startsWith("ADD_NODE5=")) {
+        bool ok = advNodesRestoreAuxBase64(command.c_str() + 10);
+        Serial.printf("ADD_NODE5 result=%s reboot=%u\n", ok ? "OK" : "FAILED", ok);
+        if (ok) {
+            delay(100);
+            ESP.restart();
+        }
+    } else if (command == "FORMAT_SD") {
+        if (uploadRunning) {
+            Serial.println("FORMAT_SD REFUSED: upload busy");
+            return;
+        }
+        stopWardrive(true);
+        advNodesSet(false);
+        storageIndexDir.close();
+        storageIndexRunning = storageIndexStartPending = false;
+        if (!sdReady) {
+            // User's exact destructive command is the ONLY path that permits formatting
+            // a card whose FAT volume cannot mount. Normal initialization stays read-only.
+            Serial.println("FORMAT_SD explicit recovery format on ADV SD CS12");
+            sharedSpi.begin(PIN_SD_SCLK, PIN_SD_MISO, PIN_SD_MOSI, PIN_SD_CS);
+            sdReady = SD.begin(PIN_SD_CS, sharedSpi, SD_SPI_FREQUENCY_HZ, "/sd", 5, true);
+            if (!sdReady) {
+                Serial.println("FORMAT_SD FAILED: card could not mount/format");
+                return;
+            }
+        }
+        Serial.printf("FORMAT_SD target=ADV_GPIO12 size_bytes=%llu FAT32 ERASING\n", SD.cardSize());
+        bool ok = SD.formatCard();
+        SD.end();
+        sdReady = false;
+        if (ok)
+            initStorage();
+        Serial.printf("FORMAT_SD result=%s mounted=%u write_read_verified=%u\n",
+                      ok ? "OK" : "FAILED", sdReady, sdReady);
+        setStorageNotice(ok && sdReady ? "FORMATTED FAT32 / PAUSED" : "FORMAT FAILED");
+        setScreen(SCREEN_STORAGE);
+    } else if (command == "EJECT")
+        ejectStorage();
+    else if (command == "PAUSE")
+        stopWardrive(true);
+    else if (command == "RUN")
+        startWardrive();
+    else if (command == "BT")
+        setCaptureMode(CAPTURE_BT);
+    else if (command == "AP")
+        setCaptureMode(CAPTURE_AP);
+    else if (command == "NODES")
+        toggleNodeMode();
+    else if (command == "NODE_OTA")
+        startNodeUpdate();
+    else if (command == "STATUS") {
+        auto nodes = advNodesStatus();
+        auto nodeUpdate = advNodesUpdateStatus();
+        uint32_t apRate =
+            trip.active && trip.startedMs
+                ? ui_rate_per_minute(totalApCount - trip.startAp, millis() - trip.startedMs)
+                : 0;
+        Serial.printf(
+            "ADV_STATUS keyboard=%u sd=%u sd_error=%u fix=%u sats=%d mode=%s recording=%u "
+            "channel=%u rows=%lu ap=%lu ap_per_min=%lu bt=%lu nodes=%u/%u axon=%u axon_hits=%lu "
+            "battery=%u battery_mv=%u theme=%s led=%s saver=%s interp=%lu heap=%lu\n",
+            keyboardReady, sdReady, sdWriteError, gpsHasFreshFix(), satelliteCount(),
+            captureModeName(captureMode), wardriveStarted, currentScanChannel,
+            (unsigned long)observationCount, (unsigned long)totalApCount, (unsigned long)apRate,
+            (unsigned long)totalBtCount, nodes.online, nodes.configured, axonDetectionEnabled,
+            (unsigned long)axonDetectionCount,
+            ui_battery_percent(batteryMillivolts, BATTERY_EMPTY_MV, BATTERY_FULL_MV),
+            batteryMillivolts, themeName(), ledModeName(), screenSaverName(),
+            (unsigned long)interpolatedNodeRows,
+            (unsigned long)ESP.getFreeHeap());
+        Serial.printf("NODE_OTA_STATUS active=%u node=%u completed=%u failed=%u total=%u error=%u "
+                      "sent=%lu/%lu\n",
+                      nodeUpdate.active, nodeUpdate.node, nodeUpdate.completed, nodeUpdate.failed,
+                      nodeUpdate.total, nodeUpdate.error, (unsigned long)nodeUpdate.sent,
+                      (unsigned long)nodeUpdate.size);
+    } else
+        Serial.println("Unknown maintenance command");
+    refreshUi(true);
+}
+void handleSerialCommands() {
+    static String maintenance;
+    static bool readingMaintenance, overflow;
+    while (USB_CONSOLE.available()) {
+        char command = static_cast<char>(USB_CONSOLE.read());
+        if (readingMaintenance) {
+            if (command == '\n') {
+                readingMaintenance = false;
+                if (!overflow)
+                    maintenanceCommand(maintenance);
+                maintenance = "";
+            } else if (command != '\r') {
+                if (maintenance.length() < 192)
+                    maintenance += command;
+                else
+                    overflow = true;
+            }
+            continue;
+        }
+        if (command == '!') {
+            readingMaintenance = true;
+            overflow = false;
+            maintenance = "";
+            continue;
+        }
+        if (command == 'L' || command == 'l') {
+            printSdLogSummary();
+        } else if (command == 'G' || command == 'g') {
+            printGpsStatus();
+        } else if (command == 'W' || command == 'w') {
+            printWifiStatus();
+        } else if (command == 'B' || command == 'b') {
+            printBleStatus();
+        } else if (command == 'M' || command == 'm') {
+            toggleCaptureMode();
+        } else if (command == 'C' || command == 'c') {
+            testWifiLink();
+        } else if (command == 'Q' || command == 'q') {
+            printUploadQueueSummary();
+        } else if (command == 'F' || command == 'f') {
+            setScreen(SCREEN_STORAGE);
+            refreshUi(true);
+        } else if (command == 'D' || command == 'd') {
+            dumpSdToSerial();
+        } else if (command == 'T' || command == 't') {
+            runSdSelfTest();
+        } else if (command == 'R' || command == 'r') {
+            Serial.println("--- SD REINIT ---");
+            if (logFile) {
+                finalizeActiveLogFile();
+            }
+            initStorage();
+            printStorageStatus();
+            Serial.println("--- END SD REINIT ---");
+        } else if (command == 'P' || command == 'p') {
+            printButtonStatus();
+        } else if (command == 'U' || command == 'u') {
+            uploadRequested = true;
+            setScreen(SCREEN_UPLOADS);
+            refreshUi(true);
+        }
+    }
+}
+
+void setup() {
+    USB_CONSOLE.setRxBufferSize(1024);
+    USB_CONSOLE.setTxBufferSize(8192);
+    USB_CONSOLE.begin(115200);
+    lastUserInputMs = millis();
+    delay(200);
+    Serial.println();
+    Serial.println("M5Stack Cardputer ADV Wardriver");
+    WiFi.onEvent(onWifiEvent);
+
+    rgb.begin();
+    rgb.setBrightness(32);
+    setRgb(0, 0, 16);
+    pinMode(PIN_LORA_CS, OUTPUT);
+    digitalWrite(PIN_LORA_CS, HIGH);
+    pinMode(PIN_LORA_RST, OUTPUT);
+    digitalWrite(PIN_LORA_RST, LOW);
+    analogReadResolution(12);
+    analogSetAttenuation(ADC_11db);
+    updateBattery();
+    Serial.printf("ADV battery=%u%% voltage_mv=%u\n",
+                  ui_battery_percent(batteryMillivolts, BATTERY_EMPTY_MV, BATTERY_FULL_MV),
+                  batteryMillivolts);
+    snprintf(SD_TEST_PATH, sizeof(SD_TEST_PATH), "/wardrive/T%07lX.TMP",
+             (unsigned long)(esp_random() & 0x0fffffff));
+    initButtons();
+    initSpeaker();
+    initImu();
+
+    sharedSpi.begin(PIN_SD_SCLK, PIN_SD_MISO, PIN_SD_MOSI, PIN_SD_CS);
+    initDisplay();
+    initStorage();
+    drawBootScreen(sdReady ? "STORAGE READY" : "NO SD CARD");
+    drawBootScreen("STARTING GNSS");
+    initGps();
+    drawBootScreen("STARTING RADIOS");
+    meshRadioBegin(sharedSpi);
+    restoreCaptureRadio();
+    advNodesInit();
+    Serial.printf(
+        "Capture profile=AP/BT switchable default=%s wifi_dwell_ms=%lu wifi_channels=%u "
+        "wifi_slice=%u/%luus wifi_watchdog_ms=%lu ble_duration_s=%lu rollover=%lu flush_ms=%lu "
+        "flush_rows=%u\n",
+        captureModeName(captureMode), static_cast<unsigned long>(WIFI_MAX_MS_PER_CHANNEL),
+        static_cast<unsigned int>(sizeof(CAPTURE_CHANNEL_PLAN) / sizeof(CAPTURE_CHANNEL_PLAN[0])),
+        WIFI_RESULTS_PER_LOOP, static_cast<unsigned long>(WIFI_RESULT_SLICE_BUDGET_US),
+        static_cast<unsigned long>(WIFI_SCAN_WATCHDOG_MS),
+        static_cast<unsigned long>(BLE_SCAN_DURATION_SECONDS),
+        static_cast<unsigned long>(LOG_ROLLOVER_COUNT),
+        static_cast<unsigned long>(LOG_FLUSH_INTERVAL_MS), LOG_FLUSH_ROW_BATCH);
+    drawBootScreen("READY");
+    delay(1800);
+    refreshUi(true);
+}
+
+void loop() {
+    feedGps();
+    rememberFix();
+    serviceMeshRadio();
+    handleSerialCommands();
+    serviceG0Button();
+    serviceButtons();
+    serviceScreenSaver();
+    if (scanRunning && advNodesStatus().enabled && !advNodesCanScan(0))
+        stopCaptureScan();
+    advNodesService(wardriveStarted && captureMode == CAPTURE_AP && !uploadMode && sdReady);
+    serviceNodeDisconnectAlert();
+    serviceUploadRequest();
+    if (!uploadRunning && !uploadMode) {
+        serviceStorageFileIndex();
+    }
+    serviceNodeAutoDetect();
+    serviceAxonDetector();
+
+    if (!wardriveStarted) {
+        updateDiscoLed();
+        refreshUi();
+        delay(2);
+        return;
+    }
+
+    if (captureMode == CAPTURE_AP) {
+        if (wifiResultsProcessing) {
+            serviceWifiResults();
+        } else {
+            int16_t scanState = WiFi.scanComplete();
+            if (scanState >= 0) {
+                handleScanResults(scanState);
+            } else if (scanState == WIFI_SCAN_RUNNING && scanRunning && lastScanStartedMs != 0 &&
+                       millis() - lastScanStartedMs > WIFI_SCAN_WATCHDOG_MS) {
+                uint8_t stalledChannel = currentScanChannel;
+                ++scanStartFailureCount;
+                Serial.printf("WiFi scan watchdog channel=%u elapsed_ms=%lu failures=%lu\n",
+                              stalledChannel,
+                              static_cast<unsigned long>(millis() - lastScanStartedMs),
+                              static_cast<unsigned long>(scanStartFailureCount));
+                stopCaptureScan();
+            } else if (scanState != WIFI_SCAN_RUNNING && scanRunning) {
+                ++scanStartFailureCount;
+                Serial.printf("WiFi scan stalled channel=%u failures=%lu\n", currentScanChannel,
+                              static_cast<unsigned long>(scanStartFailureCount));
+                stopCaptureScan();
+            }
+        }
+
+        if (!scanRunning && !wifiResultsProcessing &&
+            millis() - lastScanFinishedMs > SCAN_RESTART_DELAY_MS) {
+            startScan();
+        }
+    } else {
+        serviceBleResults();
+        serviceBleWatchdog();
+        if (!bleScanRunning && !bleResultsReady && !bleResultsProcessing &&
+            millis() - lastBleScanFinishedMs > BLE_SCAN_RESTART_DELAY_MS) {
+            startBleScan();
+        }
+    }
+    updateDiscoLed();
+    refreshUi();
+    if (!bleResultsProcessing && !wifiResultsProcessing) {
+        flushLogIfDue();
+    }
+    if (millis() - lastSerialHelpMs > 60000) {
+        lastSerialHelpMs = millis();
+        Serial.println(
+            "Serial commands: M=toggle AP/BT, W=WiFi status, B=BLE status, L=SD log check, G=GPS "
+            "status, C=WiFi+WDG TLS test, F=open files screen, Q=WDG queue, U=WDG upload, D=dump "
+            "SD logs, T=SD self test, R=SD reinit, P=button status");
+    }
+    delay(2);
+}

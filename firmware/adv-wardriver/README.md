@@ -1,0 +1,154 @@
+# Cardputer ADV wardriver + C5 nodes
+
+Port of the user's esp32-c6-wardriver-handoff-2026-11-10.zip, not its C6 binaries.
+The original native-IDF master and prior artifacts remain as a fallback.
+
+## Operation
+
+Boots stopped in solo AP mode. START works before GNSS lock so MeshCore can begin
+immediately; AP/BLE/node rows are ignored until a fresh position is available.
+Capture never starts automatically; select START on the dashboard and press Enter.
+Passive Wi-Fi channels 1–11; M switches to passive
+BLE. AP and BLE capture are exclusive. CSVs are WiGLE 1.6 with 14 columns, under
+/wardrive; records deduplicate per file, rolling at 6,144 rows. Accuracy is blank
+because HDOP is not a distance. Uploads never automatically delete local CSVs.
+While AP recording is active, a provisioned ADV checks channel 6 for three
+seconds every 30 seconds. An authenticated paired node keeps cluster mode active;
+otherwise the ADV immediately resumes solo scanning. Unknown nodes cannot join.
+Manually selecting Nodes while cluster mode is active disables auto-detect until
+the next reboot; selecting it again enables cluster mode directly.
+
+The Cap LoRa-1262 runs a bare native MeshCore client on the current recommended
+USA/Canada narrow preset: 910.525 MHz, SF7, 62.5 kHz, CR 4/5, private sync word.
+It receives/decrypts the standard Public channel and can send keyboard-composed
+Public messages at 17 dBm. Durin intentionally has no MeshCore Bluetooth phone
+interface, private-message/contact UI, or repeater forwarding. Its generated
+MeshCore identity persists in NVS and GNSS UTC corrects message timestamps. The
+SX1262 and microSD share SPI pins, so all radio/SD transactions remain serialized
+in the main loop with separate chip selects. The cap's PI4IOE5V6408 P0 antenna
+switch is enabled at boot.
+
+MeshCore receive starts and stops with the dashboard's AP/BLE Start/Stop control.
+Every CRC-valid MeshCore packet received while capture is running increments RX.
+WDGWars can use only node ADVERTs
+that include a full public key, a recognized role, and a valid claimed position;
+those increment the separate WDG counter. All decoded adverts are stored under
+`/wardrive/MESH_###.MCL`, so every WDG-eligible sighting received during a scan
+is retained. Messages, ACKs, requests, and group traffic
+still count as RX but are not stored because they cannot form a WDG node record.
+Each row retains the full raw packet, full public key, node role/name and claimed
+position, route hops, RSSI/SNR, and the ADV's observation time/position. These
+files appear in the Files screen and serial dump. Upload All sends pending WiGLE
+CSV files and converts eligible MCL rows into signed `meshcore_nodes` batches in
+the same Wi-Fi session. Successful MCL files receive the same `.WDG` completion
+marker as CSV files and remain on the card by default. Selecting Upload on an
+individual MCL file uses that same signed path. The Nodes screen shows live LoRa
+RX/advert/log counters.
+
+Keyboard: 1 dashboard, 2 nodes, 3 GNSS, 4 files, 5 uploads, 6 settings,
+7 MeshCore; Tab next. The MeshCore page shows radio RX, public-message and TX
+totals plus the three latest Public messages with direction, hops and age. Press
+Enter to compose, use the normal keyboard and Shift, Enter to queue the message,
+Backspace to edit, or backtick to cancel. Mesh radio receive/transmit follows the
+wardrive Start/Stop state; start a scan before sending. Incoming Public messages
+play a short speaker beep; outgoing messages do not.
+On the dashboard, Left/Right selects Start/Stop, AP/BT, or Nodes and Enter/OK
+activates it. P/Space, M, and C remain shortcuts; S stops and R runs/remounts.
+The dashboard top bar shows a smoothed battery estimate from the ADV's GPIO10
+ADC and 2:1 divider. Empty/full calibration defaults are 3.30/4.10 V in config.h.
+Files: ; or , previous, . or / next; U upload or D delete, then Enter confirms;
+Tab cancels. E flushes/closes/unmounts. Always eject before removing the card.
+
+C enables encrypted ESP-NOW using the existing cluster/lab_v1 NVS pairing.
+Without pairing it stays solo. ADV listens on home channel 6 in cluster mode;
+nodes sweep channels 1,6,11,36. Use the updated firmware/node-c5 firmware for
+actual observations; old nodes only report diagnostic counters. Switching to BLE
+or uploading disables cluster mode; re-enable C afterward.
+
+Node batches carry up to three AP observations, authenticated by the existing
+HMAC/session protocol in addition to ESP-NOW encryption. Bounded queues, retries,
+and duplicate suppression are retained. ACK means received, not SD-durable.
+Node timestamps are mapped to ADV monotonic time from SYNC; a small GNSS history
+selects an estimated position within one second. Records older than five seconds
+or without a suitable fix are skipped. Nodes must travel alongside the ADV;
+this does not provide geographically separate nodes with their own GNSS.
+The privacy bit alone cannot distinguish WPA variants, so protected node APs
+are truthfully marked UNKNOWN. Node BLE collection is not implemented.
+
+## Upload configuration
+
+Put these plaintext files at the SD root, one value per file:
+wifi_ssid.txt, wifi_password.txt, wdg_api_key.txt.
+They are intentionally not supplied. Formatting erases them too.
+Keep the card private; these are not encrypted.
+
+Page 6 edits the Wi-Fi name and password directly with the ADV keyboard. Use
+the arrows to select, Enter to edit/save, Shift for uppercase or symbols, and
+backtick to cancel. Passwords remain masked. The same page selects Neon, Amber,
+or Matrix colors; Status, Off, or Rainbow for the built-in StampS3 RGB LED; and
+an Off, 30-second, one-minute, or five-minute screen saver. The screen saver
+only turns off the display and does not stop scanning or logging. These choices
+are saved as small verified files at the SD root. The WDG API key remains USB
+provisioned so it is not exposed in the on-screen editor.
+
+Wi-Fi credentials and the WDG key can also be provisioned over USB serial without compiling them into the
+firmware. Send newline-terminated `!SET_SSID=...`, `!SET_PASSWORD=...`, and
+`!SET_WDG_KEY=...` commands. Responses report only the field name and saved
+length, never the value. The files are written through a verified temporary
+file before replacement.
+
+The Uploads page has an UPLOAD ALL button; Enter or U sends every pending CSV and
+MCL file to the appropriate WDG endpoint in one connection session. Capture stays
+stopped afterward until START is pressed.
+The HTTPS client verifies the hostname and trust chain using an embedded
+128-root bundle generated from this Mac's public CA store. It needs network
+time for certificate validity checks. There is no insecure TLS fallback.
+No live upload was authorized as part of the flash test.
+
+## Build / flash safety
+
+Build with PlatformIO from this folder: pio run.
+Pinned platform 55.03.39, Arduino 3.3.9, GFX 1.6.7, TinyGPSPlus 1.1.0,
+NeoPixel 1.12.3, RadioLib 7.7.1, and MeshCore commit `81dbae5`.
+ESP32-S3, 8 MB flash, no PSRAM requirement. The MeshCore Bluetooth companion
+stack is not compiled or instantiated.
+The separate node build uses the repository's pinned ESP-IDF and
+tools/build.sh node-c5.
+
+Use the separate bootloader at 0x0, partition table at 0x8000, application at
+0x10000. NVS remains at 0x9000, length 0x6000. The upload hook removes Arduino's
+default 0xe000 boot_app0 write because that overlaps NVS. NEVER flash a merged
+factory image or erase the chip when preserving pairing: its padding can
+overwrite NVS even without boot_app0. C6 binaries must never be flashed to ADV.
+For initial pairing, the existing native master/node USB provisioning console
+remains the provisioning path; then flash this master without touching NVS.
+
+## Maintenance / destructive format
+
+USB at 115200 accepts newline-terminated !STATUS, !PAUSE, !RUN, !EJECT,
+!AP, !BT, !NODES. The exact command !FORMAT_SD erases the ADV's inserted
+SD card as FAT32, then remounts and verifies a 4 KiB write/read. It works on
+an unmountable FAT volume through an explicit recovery format. It is never
+called at boot or by a normal remount. Formatting leaves capture paused.
+An interrupted format may require another explicit format. This is not a secure
+erase and does not make old data forensically unrecoverable.
+
+## Verification / limits
+
+Run bash tests/run.sh, bash tests/run-node-observations.sh, and
+bash tests/run-ui.sh from the repository root. Protocol tests cover HMAC
+tampering, replay, challenge/session changes and lossy receipt simulations.
+The observation codec and malformed-beacon parser have 100,000 fuzz cases.
+
+The handoff uses compact 32-bit address hashes for deduplication, so rare hash
+collisions may suppress records. Storage browser shows at most 64 files and the
+upload queue 96 per pass. Capture is best effort, not a lossless survey.
+MeshCore advert signatures are retained in the raw MCL packet but not yet
+cryptographically verified on-device. Physical screen/keyboard interaction,
+LoRa reception, multi-node RF behavior and live HTTPS upload require bench
+verification beyond compilation and host tests.
+
+Hardware reference: https://docs.m5stack.com/en/core/Cardputer-Adv
+GNSS reference: https://docs.m5stack.com/en/cap/Cap_LoRa-1262
+MeshCore packet reference: https://github.com/meshcore-dev/MeshCore/blob/main/docs/packet_format.md
+MeshCore payload reference: https://github.com/meshcore-dev/MeshCore/blob/main/docs/payloads.md
