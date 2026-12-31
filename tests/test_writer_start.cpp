@@ -3,7 +3,7 @@
 #include <cstdio>
 
 // No scheduler, hardware or filesystem is needed for these failure paths.
-NodeResult persistNodeRow(const char *, const NodeWrite &) { return CL_SD_ERROR; }
+NodeResult persistNodeRow(const char *, NodeWrite &) { return CL_SD_ERROR; }
 
 static void workerStartup() {
     NodeWrite j{};
