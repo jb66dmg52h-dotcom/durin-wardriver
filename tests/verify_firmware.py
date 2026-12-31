@@ -1,4 +1,5 @@
 """Check the output of a normal PlatformIO ADV build. No hardware required."""
+from hashlib import sha256
 from pathlib import Path
 import struct
 
@@ -27,6 +28,9 @@ def application(directory, chip, capacity):
             and int.from_bytes(data[12:14], "little") == chip
             and data[32:36] == b"\x32\x54\xcd\xab"):
         raise ValueError(f"Invalid or oversized application in {directory}")
+    # Both pinned build profiles append the standard ESP image digest.
+    if data[23] != 1 or sha256(data[:-32]).digest() != data[-32:]:
+        raise ValueError(f"Bad ESP image digest in {directory}")
     return data
 
 
@@ -62,6 +66,9 @@ def main():
         raise ValueError("Expected one byte-for-byte copy of the C5 app in the ADV app")
     print(f"Verified both partition tables and bootloader sizes. "
           f"ADV {len(master):,} bytes includes C5 {len(node):,} bytes.")
+    for directory, app in ((ADV, master), (C5, node)):
+        path = (directory / "firmware.bin").relative_to(FIRMWARE.parent)
+        print(f"SHA-256  {sha256(app).hexdigest()}  {path}")
 
 
 if __name__ == "__main__":

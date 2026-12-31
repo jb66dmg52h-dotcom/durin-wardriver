@@ -2,9 +2,14 @@
 
 ## Cardputer ADV with ESP32-C5 companions
 
-From a clean checkout, use Git and Python 3.12 in an activated virtual
-environment. Run these commands from the repository root with network access
-for the initial dependency downloads.
+Install Git and Python 3.12. From the repository root, run
+`python tools/build.py` (on Windows, `py -3.12 tools/build.py`).
+It sets up PlatformIO Core under `.pio/venv` and verifies the build.
+The first build downloads the compilers and libraries. Use
+`python tools/build.py -j 2` to limit parallel compilation for both boards.
+
+For a manual build in an activated Python environment, use the equivalent
+PlatformIO commands.
 
 ```sh
 python -m pip install platformio==6.1.19
@@ -28,6 +33,13 @@ Each directory contains its own `bootloader.bin`, `partitions.bin` and
 application is embedded in the ADV. Run `pio run -d firmware/node-c5`
 to build just the node. Keep the two checked-in `partitions.csv` files
 under version control. All generated firmware stays local.
+
+The verifier checks the ESP image digests, partition boundaries, bootloader
+sizes, factory offsets and the exact C5 payload in the ADV. Its two SHA-256
+values identify the finished application files for comparison after copying.
+These checksums detect accidental changes. They provide no authentication. The CI job also makes a temporary
+change to the node code and rebuilds without cleaning. It checks for that
+change in both images.
 
 Both layouts assume 8 MiB flash and reserve 24 KiB at `0x9000` for NVS.
 Before flashing existing hardware, compare the actual layout to the CSVs,

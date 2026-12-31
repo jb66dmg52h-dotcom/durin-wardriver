@@ -1,4 +1,5 @@
 """Build the companion application before PlatformIO resolves ADV embedded files."""
+from hashlib import sha256
 from pathlib import Path
 import os
 import subprocess
@@ -31,6 +32,8 @@ def build_node():
     if not (4096 <= len(image) <= 0x200000 and image[0] == 0xE9 and
             image[12:14] == b"\x17\x00" and image[32:36] == b"\x32\x54\xcd\xab"):
         raise ValueError("Expected a Durin ESP32-C5 application that fits a 2 MiB slot")
+    if image[23] != 1 or sha256(image[:-32]).digest() != image[-32:]:
+        raise ValueError("The C5 application is incomplete or its ESP image digest is invalid")
     if not STAGED.is_file() or STAGED.read_bytes() != image:
         STAGED.parent.mkdir(parents=True, exist_ok=True)
         tmp = STAGED.with_suffix(".tmp")

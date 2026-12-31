@@ -15,11 +15,17 @@ jobs:
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: "3.12"
-      - run: python -m pip install platformio==6.1.19
-      - name: Build the ADV and its C5 payload from source
-        run: pio run -d firmware/adv-wardriver
-      - name: Check both flash layouts and the embedded application
-        run: python tests/verify_firmware.py
+      - name: Build and verify the ADV and C5 from a clean checkout
+        run: python tools/build.py
+      - name: Confirm a node code change replaces the embedded application
+        run: |
+          # Use only this disposable checkout. Restore the source even if the build fails.
+          cp firmware/common/app.c "$RUNNER_TEMP/app.c"
+          trap 'cp "$RUNNER_TEMP/app.c" firmware/common/app.c' EXIT
+          sed -i '/^void app_main(void) {/a\    puts("DURIN_CI_INCREMENTAL_NODE");' firmware/common/app.c
+          python tools/build.py
+          grep -aFq DURIN_CI_INCREMENTAL_NODE firmware/node-c5/.pio/build/seeed_xiao_esp32c5/firmware.bin
+          grep -aFq DURIN_CI_INCREMENTAL_NODE firmware/adv-wardriver/.pio/build/cardputer_adv/firmware.bin
       - name: Check that generated files stay out of source control
         run: |
           git status --short

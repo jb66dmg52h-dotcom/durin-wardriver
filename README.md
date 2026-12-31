@@ -6,20 +6,20 @@ and receive-only MeshCore support.
 
 ## Build the Cardputer ADV and C5 nodes
 
-Start in the repository root with Git and a Python 3.12 virtual environment
-activated. The first build downloads the pinned platform, compilers and libraries.
+With Git and Python 3.12 installed, run this from the repository root.
 
 ```sh
-python -m pip install platformio==6.1.19
-pio run -d firmware/adv-wardriver
-python tests/verify_firmware.py
+python tools/build.py
 ```
 
-The ADV build also builds the companion and embeds its application. The last
-command verifies the two images and their flash layouts offline. No board, SD
-card, credentials or prebuilt firmware is required. See the
-[build guide](docs/build-and-provision.md) for output paths and the
-[C5 update guide](docs/node-ota.md) for the one-time USB bootstrap.
+This creates a local Python environment under `.pio/`, installs the pinned
+PlatformIO Core, builds the C5, embeds it in the ADV and checks both images.
+The first run requires internet access. No board, SD card, credentials or
+prebuilt firmware is needed. The last two lines show the application paths
+and SHA-256 checksums. Use `-j 2` to limit compiler jobs on smaller machines.
+
+See the [build guide](docs/build-and-provision.md) for direct PlatformIO
+commands and the [C5 update guide](docs/node-ota.md) for the one-time USB bootstrap.
 
 ## Collaboration
 

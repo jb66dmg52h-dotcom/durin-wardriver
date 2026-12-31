@@ -1,3 +1,4 @@
+/.pio/
 **/build/
 /firmware/node-c5/.pio/
 /firmware/node-c5/sdkconfig.seeed_xiao_esp32c5*
