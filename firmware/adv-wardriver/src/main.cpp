@@ -36,8 +36,8 @@ extern "C" {
 }
 extern const uint8_t trustRoots[] asm("_binary_certs_x509_crt_bundle_start");
 extern const uint8_t trustRootsEnd[] asm("_binary_certs_x509_crt_bundle_end");
-extern const uint8_t nodeC5Bin[] asm("_binary_node_c5_bin_start");
-extern const uint8_t nodeC5BinEnd[] asm("_binary_node_c5_bin_end");
+extern const uint8_t nodeC5Bin[] asm("_binary__pio_node_c5_bin_start");
+extern const uint8_t nodeC5BinEnd[] asm("_binary__pio_node_c5_bin_end");
 
 #if SOC_USB_SERIAL_JTAG_SUPPORTED
 #define USB_CONSOLE HWCDCSerial
