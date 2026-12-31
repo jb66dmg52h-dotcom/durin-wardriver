@@ -42,6 +42,26 @@ at `0x9000` through `0xefff`. A full erase, a padded factory image or an
 incompatible existing layout can destroy pairing data. Never force a chip
 mismatch. These checksums help detect damaged downloads.
 
+## Hardware handoff
+
+Open a successful **Firmware** run for the exact commit. Under **Artifacts**
+download `durin-hardware-handoff-1` (the last number is the run attempt).
+Sign in to GitHub if required. Push, pull request and manual runs retain this
+artifact for seven days. Save a local copy before it expires. A handoff is a
+pre-release. Only use it after the cluster, native and host jobs are green.
+
+Extract the outer ZIP and read **START-HERE.txt**. The ADV folder is ready
+for the installation procedure above. The C5 factory package stays zipped in
+**recovery-only**. For an assembled cluster, use the ADV's built-in updater
+when a C5 update is needed. Return only the completed **REPORT.txt**.
+Before editing it, verify the extracted files against **SHA256SUMS.txt**
+from the root of the handoff, for example with `sha256sum -c SHA256SUMS.txt`.
+
+For a local handoff run `python tools/prepare_handoff.py` after the three
+packaging checks below. It reads the clean, verified ZIPs from
+`artifacts/release/` and writes `artifacts/handoff/`. It checks the commit
+and payload pairing and refuses unexpected files in its output directory.
+
 ## Publishing for maintainers
 
 1. Tag a commit containing the Firmware workflow. To preview the packages,

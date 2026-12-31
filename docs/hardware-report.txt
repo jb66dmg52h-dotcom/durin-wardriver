@@ -1,0 +1,42 @@
+DURIN   /   HARDWARE RESULTS
+ADV @ADV@    C5 @C5@    Commit @COMMIT@
+
+Date and time zone
+ADV model and board revision
+C5 models and number paired
+Power supply and connection type
+SD model, capacity and free space
+Prior ADV and C5 versions if known
+
+Mark each PASS / FAIL / SKIPPED. Add the displayed result or reason.
+
+[       ] ADV boots stopped and shows @ADV@
+[       ] T checks storage and stays stopped
+[       ] Missing SD prevents a start
+[       ] Reinserted card passes T
+[       ] R starts and S stops on the controlled test setup
+[       ] Under 16 MiB free prevents a start, if tested
+[       ] Keyboard, display sleep and wake
+[       ] Node storage ready and pairing retained
+[       ] Optional OTA reaches verified status
+[       ] Optional repeat skips all already current nodes
+
+Optional OTA results
+Node 1
+Node 2
+Node 3
+Node 4
+Elapsed time, errors or unconfirmed nodes
+
+Paste only the ADV_CHECK and ADV_HW lines here
+Before
+After
+
+If any check failed
+Steps to reproduce
+Expected and observed behavior
+Did a normal restart recover it?
+Were files kept intact?
+Other notes
+
+Do not include raw logs, SSIDs, addresses, coordinates or secrets.

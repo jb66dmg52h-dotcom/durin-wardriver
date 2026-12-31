@@ -12,6 +12,11 @@ same check. New WDG receipts identify the exact file contents. Leave
 older markers on the SD card for review. See the [0.49 field guide](docs/adv-049.md)
 for the result labels, upgrade behavior and recovery steps.
 
+For a hardware check before release, use a successful **Firmware** run's
+[hardware handoff](docs/releases.md#hardware-handoff). The download includes
+an installation guide, the compiled ADV with embedded C5, a separate recovery
+ZIP and a report form.
+
 ## Flash without compiling
 
 For a paired cluster that already uses OTA, take **durin-cardputer-adv.zip**
