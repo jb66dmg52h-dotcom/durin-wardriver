@@ -6,12 +6,15 @@ and receive-only MeshCore support.
 
 ## Flash without compiling
 
-On [GitHub Releases](https://github.com/jb66dmg52h-dotcom/durin-wardriver/releases)
-download **durin-cardputer-adv.zip** for the Cardputer ADV or
-**durin-xiao-esp32c5.zip** for a C5 node. Follow the
-[USB installation guide](docs/releases.md) and the README in your ZIP.
-For paired C5 nodes with OTA already set up, update the ADV and press
-**U** under **Nodes**.
+For a paired cluster that already uses OTA, take **durin-cardputer-adv.zip**
+from [GitHub Releases](https://github.com/jb66dmg52h-dotcom/durin-wardriver/releases).
+Install the ADV, then use **Nodes → U**. Keep all boards powered until the
+ADV confirms each running C5 build. See the [OTA guide](docs/node-ota.md).
+
+Use **durin-xiao-esp32c5.zip** for a new node or deliberate USB recovery.
+See the [release guide](docs/releases.md) and the README in the ZIP.
+For display, keypad, memory and storage measurements, see
+[hardware performance and bench checks](docs/hardware-performance.md).
 
 ## Build the Cardputer ADV and C5 nodes
 

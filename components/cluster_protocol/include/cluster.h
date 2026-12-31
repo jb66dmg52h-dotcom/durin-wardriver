@@ -16,6 +16,12 @@
 #define CL_HELLO_BASE_BYTES 8
 #define CL_HELLO_HEALTH_BYTES 28
 #define CL_SYNC_CAP_HEALTH 0x80000000u
+/* HELLO advertises support. SYNC requests one boot report from this peer.
+ * CL_OTA_STATUS still uses 5 bytes for transfers. Reports echo the SYNC seq. */
+#define CL_CAP_BOOT_REPORT 0x40000000u
+#define CL_BOOT_REPORT_BYTES 33
+#define CL_BOOT_VALID 1
+#define CL_BOOT_UNVERIFIED 0
 /* Wire integers are little endian. No packed structs or native struct copies. */
 enum cl_type {
     CL_HELLO = 1,

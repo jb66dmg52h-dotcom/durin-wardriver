@@ -12,6 +12,8 @@ compiled firmware for 8 MiB boards.
 
 Already have paired C5s with the [OTA bootstrap](node-ota.md)? Install the
 new ADV, open **Nodes** and press **U**. The ADV sends its embedded update.
+Keep all boards powered until **VERIFIED**. A full progress bar only confirms
+that the ADV sent the bytes. Retry with **U** to skip confirmed builds.
 Reinstalling the C5 USB package resets the active slot to the factory image.
 The downloads contain no pairing keys. See the [provisioning guide](build-and-provision.md)
 for initial setup.

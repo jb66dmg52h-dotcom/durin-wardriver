@@ -10,6 +10,7 @@
 #include "esp_netif.h"
 #endif
 #if !APP_MASTER
+#include "esp_app_desc.h"
 #include "esp_ota_ops.h"
 #include "node_led.h"
 #endif
@@ -73,7 +74,10 @@ static int64_t node_led_tx_until, node_led_error_until;
 static bool node_led_ever_synced;
 
 static void node_led_write(bool on) {
-    gpio_set_level(GPIO_NUM_27, on ? 0 : 1); /* XIAO C5 yellow LED is active-low. */
+    static int last_level = -1;
+    int level = on ? 0 : 1; /* Active low on the XIAO C5. */
+    if (level != last_level && gpio_set_level(GPIO_NUM_27, level) == ESP_OK)
+        last_level = level;
 }
 static void node_led_init(uint8_t node) {
     ESP_ERROR_CHECK(gpio_set_direction(GPIO_NUM_27, GPIO_MODE_OUTPUT));
@@ -437,9 +441,12 @@ void app_main(void) {
 #if !APP_MASTER
     const esp_partition_t *running = esp_ota_get_running_partition();
     esp_ota_img_states_t image_state;
-    if (running && esp_ota_get_state_partition(running, &image_state) == ESP_OK &&
-        image_state == ESP_OTA_IMG_PENDING_VERIFY) {
-        ota_verify_pending = true;
+    bool image_valid = running && running->subtype == ESP_PARTITION_SUBTYPE_APP_FACTORY;
+    if (running && !image_valid && esp_ota_get_state_partition(running, &image_state) == ESP_OK) {
+        image_valid = image_state == ESP_OTA_IMG_VALID;
+        ota_verify_pending = image_state == ESP_OTA_IMG_PENDING_VERIFY;
+    }
+    if (ota_verify_pending) {
         ota_verify_at = esp_timer_get_time() + 10000000;
         puts("OTA image pending ten-second boot validation");
     }
@@ -478,6 +485,7 @@ void app_main(void) {
         if (ota_verify_pending && now >= ota_verify_at) {
             ESP_ERROR_CHECK(esp_ota_mark_app_valid_cancel_rollback());
             ota_verify_pending = false;
+            image_valid = true;
             puts("OTA image validated after stable boot");
         }
 #endif
@@ -590,6 +598,14 @@ void app_main(void) {
                 synced = true;
                 node_led_ever_synced = true;
                 health_hello = (m.ack & CL_SYNC_CAP_HEALTH) != 0;
+                if (m.ack & CL_CAP_BOOT_REPORT) {
+                    cl_msg report = {.type = CL_OTA_STATUS, .session = session,
+                                     .ack = m.seq, .length = CL_BOOT_REPORT_BYTES};
+                    report.payload[0] = image_valid ? CL_BOOT_VALID : CL_BOOT_UNVERIFIED;
+                    memcpy(report.payload + 1, esp_app_get_description()->app_elf_sha256, 32);
+                    if (send_msg(0, &report) != ESP_OK)
+                        send_errors++;
+                }
                 active_2g_mask = (m.ack & CL_2G_NODE_MASK) ?
                     (uint8_t)(m.ack & CL_2G_NODE_MASK) : CL_2G_NODE_MASK;
                 challenge = 0;
@@ -607,8 +623,11 @@ void app_main(void) {
                     send_errors++;
                     node_led_error_until = now + 3000000;
                 }
-                printf("node=%u ota status=%u next=%lu\n", cfg.node, result,
-                       (unsigned long)next);
+                /* Avoid a blocking console line for each 172-byte DATA packet. */
+                if (m.type != CL_OTA_DATA || result != CL_OTA_READY ||
+                    (next & 0xffffu) < CL_OTA_CHUNK)
+                    printf("node=%u ota status=%u next=%lu\n", cfg.node, result,
+                           (unsigned long)next);
             } else if (m.type == CL_ACK && cl_delivery_ack(m.payload,m.length) &&
                        m.boot == master_boot && m.session == session && pending_valid &&
                        m.ack == pending.seq) {
@@ -670,7 +689,7 @@ void app_main(void) {
         if ((!synced && now >= hello_due) || (hello_window && epoch != last_hello_epoch)) {
             home();
             challenge = random64();
-            cl_msg hello = {.type = CL_HELLO,
+            cl_msg hello = {.type = CL_HELLO, .ack = CL_CAP_BOOT_REPORT,
                             .length = health_hello ? CL_HELLO_HEALTH_BYTES : CL_HELLO_BASE_BYTES};
             uint32_t health_beacons, health_drops;
             portENTER_CRITICAL(&counter_lock);

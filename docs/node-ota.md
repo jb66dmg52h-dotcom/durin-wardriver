@@ -1,11 +1,68 @@
-# C5 updates after assembly
+# Updating a paired C5 cluster
 
-Each C5 must receive the OTA bootstrap once over USB **before its USB-C port becomes
-inaccessible**. The bootstrap keeps the existing NVS pairing region at `0x9000`, adds
+## Routine updates over the air
+
+If you already use Durin OTA, install **only** `durin-cardputer-adv.zip`
+from the [release](releases.md) on the ADV. Leave the C5s assembled. The
+matching application is embedded in the ADV. No SD file or C5 USB flash
+is needed. The ADV updates the paired base C5s (1–4) in order. The optional
+auxiliary node 5 is excluded.
+
+1. Use stable power on every board. Keep the nodes near the ADV. Stop the
+   drive, open **Nodes**, check the bundled C5 version and press **U**.
+   If recording is active, confirm the stop with **Enter**.
+2. **Checking** waits for a fresh reply. A node running the identical,
+   validated build is counted as verified and skipped. A legacy C5 using
+   Durin's original OTA protocol receives the new application normally.
+3. **Updating** shows the transfer. A full bar means all bytes were sent.
+   Keep power connected through **Verifying**, including the reboot and
+   ten-second startup check. The ADV allows 35 seconds for a validated reply.
+4. Wait for **VERIFIED**. For example, `4/4 VERIFIED  3 SKIPPED` means all
+   four are current and only one needed a write. Recording stays paused.
+
+| Result | What to do |
+| --- | --- |
+| Boot unconfirmed (E254) | The ADV could not confirm the build. Allow startup to finish, check power and press **U** again. A missing reply alone does not prove a rollback. |
+| Update failed (E128) | Check the paired node's power and availability. Initial contact times out after 30 seconds. A transfer can also time out. |
+| E129–E132 | Partition, flash write, offset or file checksum error. Check the build and installed layout before retrying. |
+| E133 | The node rejected the image or came back with a different validated build. Check the update and boot logs before retrying. |
+
+The summary shows the first error. Inspect individual node rows and the
+ADV's USB log for other failures. **U** repeats the check across all paired
+C5s. Reuse the same ADV binary for a retry. A separate compile can change
+the build identifier even with the same version label.
+
+## What the checks mean
+
+The existing paired ESP-NOW transfer still checks offsets, the complete
+application SHA-256 and the ESP image before selecting the inactive slot.
+A failed transfer leaves the previous boot selection in place. With the
+Durin rollback-enabled bootloader, an early reset while the new image is
+pending causes a rollback on the next boot. Keep a known-good recovery
+image. See [Espressif's OTA states](https://docs.espressif.com/projects/esp-idf/en/v5.5.4/esp32c5/api-reference/system/ota.html).
+
+The optional `CL_CAP_BOOT_REPORT` flag in HELLO advertises support.
+The ADV requests a report in SYNC only while checking the selected node.
+A 33-byte OTA_STATUS echoes that SYNC sequence and carries one state byte
+and the 32-byte [ELF build ID](https://github.com/espressif/esp-idf/blob/v5.5.4/components/esp_app_format/include/esp_app_desc.h).
+This identifies the compiled application. It complements the full transfer
+digest. Standard five-byte transfer acknowledgements are unchanged.
+After a transfer, verification requires a different boot ID, a matching
+session and build ID, and a valid running image. A matching factory image
+also qualifies. A peer that advertises reports but stays silent is left
+alone. Old ADV firmware never requests reports.
+
+## Initial C5 USB setup or recovery
+
+Only use the following steps for boards that need the Durin OTA layout
+or intentional recovery. The USB package resets boot selection to factory.
+OTA updates cannot replace a bootloader or change a partition table.
+
+Install the bootstrap on new C5s while the USB port is accessible. The bootstrap keeps the existing NVS pairing region at `0x9000`, adds
 two OTA slots and rollback metadata, and installs a factory recovery image.
 
 For PlatformIO USB uploads, the `factory_upload.py` post-build hook pins the
-application address to `0x20000`. Do not remove that override: PlatformIO
+application address to `0x20000`. Do not remove that override. PlatformIO
 otherwise selects OTA slot 0 at `0x220000` while initial OTA metadata is blank,
 leaving a new node without a bootable factory application.
 
@@ -24,17 +81,5 @@ python -m esptool --chip esp32c5 --port PORT --baud 460800 \
   0xf000 ota_data_initial.bin 0x20000 firmware.bin
 ```
 
-For later updates, install the newly built ADV application on the Cardputer.
-The build has already embedded the matching C5 `firmware.bin`. The updater
-uses that embedded image and ignores SD card copies. Open **Nodes** and
-press `U` on the ADV. DURIN stops capture and updates each paired node
-sequentially over encrypted, application-authenticated ESP-NOW. The screen
-shows the active node and byte progress.
-
-The node writes only to its inactive slot, acknowledges the next committed offset,
-checks the complete SHA-256 and ESP application image, then switches boot slots. A
-bad or interrupted transfer keeps the current firmware. A new image must remain up
-for ten seconds before it is marked valid; an early boot failure rolls back.
-
-The protocol and both targets compile, but the complete radio update still requires
-a powered ADV+C5 bench test before the nodes are enclosed.
+See the [hardware checks](hardware-performance.md) for the bench procedure.
+Host tests and firmware builds cannot verify a live reboot or rollback.

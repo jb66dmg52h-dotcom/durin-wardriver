@@ -11,6 +11,8 @@
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
 #include <esp_arduino_version.h>
+#include <esp_heap_caps.h>
+#include <esp_system.h>
 #include <esp_log.h>
 #include <esp_random.h>
 #include <esp_wifi.h>
@@ -21,6 +23,8 @@
 #include <new>
 
 #include "adv_nodes.h"
+#include "display_bands.h"
+#include "adv_keypad.h"
 #include "axon_detector.h"
 #include "config.h"
 #include "node_writer.h"
@@ -69,8 +73,12 @@ class AdvST7789 final : public Arduino_ST7789 {
 };
 Arduino_GFX *lcd =
     new AdvST7789(displayBus, PIN_LCD_RST, 1, true, TFT_NATIVE_W, TFT_NATIVE_H, 52, 40, 52, 40);
-Arduino_Canvas_Indexed *uiCanvas = new Arduino_Canvas_Indexed(240, 135, lcd);
-Arduino_GFX *gfx = uiCanvas;
+Arduino_Canvas_Indexed *uiCanvas = nullptr;
+Arduino_GFX *gfx = lcd;
+DisplayBands displayBands;
+struct HardwareStats {
+    uint32_t frames, skipped, rows, maxPresentUs, flushes, maxFlushUs;
+} hardwareStats;
 Adafruit_NeoPixel rgb(1, PIN_STATUS_RGB, NEO_GRB + NEO_KHZ800);
 TinyGPSPlus gps;
 HardwareSerial gpsSerial(1);
@@ -822,9 +830,15 @@ void applyTheme() {
     invalidateUi();
 }
 
-void setRgb(uint8_t r, uint8_t g, uint8_t b) {
-    rgb.setPixelColor(0, rgb.Color(r, g, b));
+uint32_t lastRgb = UINT32_MAX;
+void writeRgb(uint32_t color) {
+    if (displaySleeping || lastRgb == color) return;
+    rgb.setPixelColor(0, color);
     rgb.show();
+    lastRgb = color;
+}
+void setRgb(uint8_t r, uint8_t g, uint8_t b) {
+    writeRgb(rgb.Color(r, g, b));
 }
 
 uint32_t colorWheel(uint8_t pos) {
@@ -853,6 +867,7 @@ uint32_t colorWheel(uint8_t pos) {
 }
 
 void updateDiscoLed() {
+    if (displaySleeping) return; // GPIO38 also powers the RGB LED.
     uint32_t now = millis();
     if (lastDiscoLedMs && now - lastDiscoLedMs < DISCO_LED_INTERVAL_MS) {
         return;
@@ -871,8 +886,7 @@ void updateDiscoLed() {
         else
             setRgb(32, 10, 0);
     } else {
-        rgb.setPixelColor(0, colorWheel(discoHue++));
-        rgb.show();
+        writeRgb(colorWheel(discoHue++));
     }
 }
 
@@ -914,6 +928,10 @@ void initImu() {
 
 void setDisplayAwake(bool awake) {
     if (awake) {
+        if (displaySleeping) {
+            lastRgb = UINT32_MAX;
+            displayBands.invalidate();
+        }
         writeBacklight(DISPLAY_BRIGHTNESS);
         displaySleeping = false;
         sleepAccelValid = false;
@@ -924,6 +942,7 @@ void setDisplayAwake(bool awake) {
     if (!displaySleeping) {
         gfx->fillScreen(COLOR_BLACK);
         gfx->flush();
+        setRgb(0, 0, 0);
         writeBacklight(0);
         displaySleeping = true;
         float gx, gy, gz;
@@ -970,6 +989,11 @@ void servicePickupWake() {
 }
 
 void serviceScreenSaver() {
+    if (advNodesUpdateStatus().active) {
+        lastUserInputMs = millis();
+        if (displaySleeping) setDisplayAwake(true);
+        return;
+    }
     servicePickupWake();
     uint32_t timeout = ui_saver_timeout_ms(screenSaverOption);
     if (!displaySleeping && !uploadRunning && timeout && millis() - lastUserInputMs >= timeout) {
@@ -977,7 +1001,7 @@ void serviceScreenSaver() {
     }
 }
 
-bool keyboardReady = false;
+AdvKeypad keypad;
 bool keyboardRegister(uint8_t reg, uint8_t value) {
     Wire.beginTransmission(0x34);
     Wire.write(reg);
@@ -998,16 +1022,9 @@ void initButtons() {
     startStopButton.rawChangedMs = millis();
     Wire.begin(8, 9, 100000);
     Wire.setTimeOut(10);
-    const uint8_t setup[][2] = {{1, 0},    {0x1d, 0x7f}, {0x1e, 0xff}, {0x1f, 0},
-                                {0x29, 0}, {0x2a, 0},    {0x2b, 0},    {0x2c, 0},
-                                {0x2d, 0}, {0x2e, 0},    {1, 1}};
-    keyboardReady = true;
-    for (auto &r : setup)
-        keyboardReady &= keyboardRegister(r[0], r[1]);
-    for (unsigned i = 0; i < 10; i++)
-        keyboardRead(4);
-    keyboardRegister(2, 0x1f);
-    Serial.printf("ADV keyboard=%s\n", keyboardReady ? "ready" : "unavailable");
+    pinMode(PIN_KEYBOARD_INT, INPUT_PULLUP);
+    keypad.begin(millis(), keyboardRead, keyboardRegister);
+    Serial.printf("ADV keyboard=%s\n", keypad.ready ? "ready" : "unavailable");
 }
 
 void serviceG0Button() {
@@ -1086,6 +1103,7 @@ void beepNodeDisconnect() {
 }
 
 void invalidateUi() {
+    displayBands.invalidate();
     dashboardFrameDrawn = false;
     dashboardAnimationPrimed = false;
     lastUiMs = 0;
@@ -1151,6 +1169,10 @@ bool startNodeUpdate() {
     nodeAutoState.suppressed = true;
     size_t imageSize = static_cast<size_t>(nodeC5BinEnd - nodeC5Bin);
     bool started = advNodesUpdateStart(nodeC5Bin, imageSize);
+    if (started) {
+        lastUserInputMs = millis();
+        if (displaySleeping) setDisplayAwake(true);
+    }
     setStorageNotice(started ? "NODE OTA STARTED" : "NODE OTA FAILED");
     Serial.printf("NODE_OTA result=%s\n", started ? "STARTED" : "FAILED");
     refreshUi(true);
@@ -1158,24 +1180,14 @@ bool startNodeUpdate() {
 }
 
 void serviceButtons() {
-    static uint32_t lastPoll;
-    static unsigned errors;
-    if (!keyboardReady || millis() - lastPoll < 20)
-        return;
-    lastPoll = millis();
-    int count = keyboardRead(3);
-    if (count < 0) {
-        if (++errors >= 3)
-            keyboardReady = false;
-        return;
+    int event = keypad.poll(millis(), digitalRead(PIN_KEYBOARD_INT) == LOW,
+                            keyboardRead, keyboardRegister);
+    if (event < 0) {
+        keyboardShiftPressed = false;
+        if (storageActionMode) setStorageNotice("KEY ERROR / CANCELLED");
+        storageActionMode = confirmNodeUpdate = false;
     }
-    errors = 0;
-    if (!(count & 15)) {
-        keyboardRegister(2, 0x1f);
-        return;
-    }
-    int event = keyboardRead(4);
-    if (event < 0)
+    if (event <= 0)
         return;
     if (ui_key_is_shift(event)) {
         keyboardShiftPressed = (event & 0x80) != 0;
@@ -1417,7 +1429,7 @@ void serviceBusyWork(bool refreshDisplay) {
 }
 
 void printButtonStatus() {
-    Serial.printf("Keyboard ready=%u\n", keyboardReady);
+    Serial.printf("Keyboard ready=%u\n", keypad.ready);
 }
 void updateBattery() {
     uint32_t now = millis();
@@ -1564,27 +1576,33 @@ void refreshUi(bool force) {
         advText(164 + (73 - static_cast<int>(sats.length()) * 6 * satsSize) / 2, 79, sats,
                 COLOR_MAGENTA, satsSize);
     } else if (activeScreen == SCREEN_NODES) {
+        const char *version = advNodeImageVersion(nodeC5Bin, nodeC5BinEnd - nodeC5Bin);
+        String target = version ? String("C5 v") + version : String("INVALID C5 IMAGE");
         if (confirmNodeUpdate) {
             advText(5, 30, "Stop drive and", COLOR_ORANGE, 2);
             advText(5, 50, "update nodes?", COLOR_ORANGE, 2);
             advText(5, 82, "ENTER  Stop and update", COLOR_WHITE);
             advText(5, 99, "BACK   Keep recording", COLOR_WHITE);
+            advText(5, 118, target, COLOR_CYAN);
         } else if (nodeUpdate.active) {
             uint8_t percent =
                 nodeUpdate.size
                     ? static_cast<uint8_t>((static_cast<uint64_t>(nodeUpdate.sent) * 100) /
                                            nodeUpdate.size)
                     : 0;
-            advText(5, 24, String("UPDATING NODE ") + nodeUpdate.node, COLOR_ORANGE, 2);
+            const char *phase = nodeUpdate.checking ? "CHECKING NODE "
+                                : nodeUpdate.verifying ? "VERIFYING NODE " : "UPDATING NODE ";
+            advText(5, 24, String(phase) + nodeUpdate.node, COLOR_ORANGE, 2);
             advText(5, 50,
                     String("Node ") + (nodeUpdate.completed + nodeUpdate.failed + 1) + " of " +
                         nodeUpdate.total + "   " + percent + "%",
                     COLOR_CYAN);
             gfx->drawRect(5, 70, 230, 16, COLOR_DARK_GRAY);
             gfx->fillRect(7, 72, (226 * percent) / 100, 12, COLOR_ORANGE);
-            advText(5, 101,
-                    String(nodeUpdate.sent / 1024) + " / " + String(nodeUpdate.size / 1024) + " KB",
-                    COLOR_TEXT_MUTED);
+            String detail = nodeUpdate.checking ? target + " / WAITING FOR NODE"
+                            : nodeUpdate.verifying ? String("WAITING FOR VALID BOOT")
+                            : String(nodeUpdate.sent / 1024) + " / " + (nodeUpdate.size / 1024) + " KB";
+            advText(5, 101, detail, COLOR_TEXT_MUTED);
             advText(5, 121, "KEEP ADV + NODES POWERED", COLOR_WHITE);
         } else {
             advText(5, 24, String("ONLINE ") + nodes.online + "/" + nodes.configured, COLOR_GREEN,
@@ -1621,18 +1639,25 @@ void refreshUi(bool force) {
                     line += " E";
                     line += details[i].sendErrors;
                 }
+                uint8_t bit = 1u << (details[i].node - 1);
+                if (nodeUpdate.failedMask & bit) {
+                    line = String("N") + details[i].node +
+                           ((nodeUpdate.unconfirmedMask & bit) ? "  BOOT UNCONFIRMED" : "  UPDATE FAILED");
+                    advText(5, y, line, COLOR_ORANGE);
+                    continue;
+                }
                 advText(5, y, line, details[i].online ? COLOR_CYAN : COLOR_TEXT_MUTED);
             }
             if (!detailCount)
                 advText(5, 52, "No paired nodes in NVS", COLOR_ORANGE);
-            String otaLine = nodeUpdate.failed ? String("OTA ") + nodeUpdate.completed + " OK / " +
-                                                     nodeUpdate.failed + " FAIL E" +
-                                                     nodeUpdate.error + " / U RETRY"
-                             : nodeUpdate.completed
-                                 ? String("OTA COMPLETE ") + nodeUpdate.completed + "/" +
-                                       nodeUpdate.total + " / U AGAIN"
-                                 : "U OTA /NODE-C5.BIN";
-            advText(5, 105, otaLine, COLOR_TEXT_MUTED);
+            String otaLine = nodeUpdate.failed
+                ? String("OTA ") + nodeUpdate.completed + "/" + nodeUpdate.total +
+                  " OK  E" + nodeUpdate.error + "  U RETRY"
+                : nodeUpdate.completed
+                    ? String("OTA ") + nodeUpdate.completed + "/" + nodeUpdate.total +
+                      " VERIFIED  " + nodeUpdate.current + " SKIPPED"
+                    : String("U UPDATE  ") + target + "  (BUILT IN)";
+            advText(5, 105, otaLine, nodeUpdate.failed ? COLOR_ORANGE : COLOR_TEXT_MUTED);
             const char *nodeMode = !nodes.configured          ? "NO PAIRING IN NVS"
                                    : nodeAutoState.suppressed ? "AUTO OFF / ENTER ENABLE"
                                    : nodes.online             ? "AUTO: NODE CONNECTED"
@@ -1884,7 +1909,21 @@ void refreshUi(bool force) {
         advText(5, 124, "IDLE only; model/recording unknown", COLOR_TEXT_MUTED);
     }
     gfx->fillRect(0, 133, 240, 2, COLOR_BLACK);
-    gfx->flush();
+    if (!uiCanvas) {
+        gfx->flush(); // Low memory or upload mode, already drawing directly.
+        return;
+    }
+    uint32_t started = micros();
+    unsigned rows = displayBands.present(lastUiMs, force, uiCanvas->getFramebuffer(),
+                                         uiCanvas->getColorIndex(),
+        [](int y, int height, uint8_t *pixels, uint16_t *colors) {
+            lcd->drawIndexedBitmap(0, y, pixels, colors, 240, height);
+        });
+    uint32_t elapsed = micros() - started;
+    ++hardwareStats.frames;
+    if (!rows) ++hardwareStats.skipped;
+    hardwareStats.rows += rows;
+    if (elapsed > hardwareStats.maxPresentUs) hardwareStats.maxPresentUs = elapsed;
 }
 
 bool openLogFile() {
@@ -2080,7 +2119,8 @@ void initStorage() {
 
 void initDisplay() {
     setupBacklight();
-    bool displayOk = gfx->begin(20000000);
+    bool displayOk = lcd->begin(20000000);
+    if (displayOk) restoreUiFramebuffer();
     lcd->invertDisplay(false); // IPS=true makes this send INVON (library XOR convention).
     dashboardFrameDrawn = false;
     gfx->fillScreen(COLOR_BLACK);
@@ -2095,6 +2135,7 @@ void releaseUiFramebuffer() {
     }
     gfx = lcd;
     delete uiCanvas;
+    displayBands.invalidate();
     uiCanvas = nullptr;
     dashboardFrameDrawn = false;
     Serial.printf("UI framebuffer released heap=%lu largest=%lu\n",
@@ -2116,6 +2157,9 @@ void restoreUiFramebuffer() {
                       static_cast<unsigned long>(ESP.getMaxAllocHeap()));
         return;
     }
+    // Arduino_GFX assigns palette entries lazily. Include unused entries in a
+    // deterministic palette CRC without reading uninitialized storage.
+    memset(uiCanvas->getColorIndex(), 0, COLOR_IDX_SIZE * sizeof(uint16_t));
     gfx = uiCanvas;
     dashboardFrameDrawn = false;
     invalidateUi();
@@ -3235,7 +3279,11 @@ void flushLogIfDue(bool force) {
     }
 
     sdWriteBusy = true;
+    uint32_t started = micros();
     logFile.flush();
+    uint32_t elapsed = micros() - started;
+    ++hardwareStats.flushes;
+    if (elapsed > hardwareStats.maxFlushUs) hardwareStats.maxFlushUs = elapsed;
     sdWriteBusy = false;
     logRowsSinceFlush = 0;
     lastLogFlushMs = now;
@@ -5874,6 +5922,24 @@ void maintenanceCommand(const String &command) {
         toggleNodeMode();
     else if (command == "NODE_OTA")
         startNodeUpdate();
+    else if (command == "HW") {
+        constexpr uint32_t caps = MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT;
+        updateBattery();
+        USB_CONSOLE.printf(
+            "ADV_HW reset=%d battery_mv=%u heap=%u largest=%u minimum=%u "
+            "canvas=%u frames=%u skipped=%u rows=%u present_max_us=%u "
+            "sd_hz=%u flushes=%u flush_max_us=%u keypad=%u polls=%u "
+            "errors=%u overflows=%u recoveries=%u\n",
+            (int)esp_reset_reason(), batteryMillivolts, (unsigned)heap_caps_get_free_size(caps),
+            (unsigned)heap_caps_get_largest_free_block(caps),
+            (unsigned)heap_caps_get_minimum_free_size(caps), uiCanvas != nullptr,
+            (unsigned)hardwareStats.frames, (unsigned)hardwareStats.skipped,
+            (unsigned)hardwareStats.rows, (unsigned)hardwareStats.maxPresentUs,
+            (unsigned)(sdReady ? sdInitFrequencyHz : 0), (unsigned)hardwareStats.flushes,
+            (unsigned)hardwareStats.maxFlushUs, keypad.ready, (unsigned)keypad.polls,
+            (unsigned)keypad.faults, (unsigned)keypad.overflows, (unsigned)keypad.recoveries);
+        return; // A measurement should not trigger a forced screen refresh.
+    }
     else if (command == "STATUS") {
         auto nodes = advNodesStatus();
         auto nodeUpdate = advNodesUpdateStatus();
@@ -5885,7 +5951,7 @@ void maintenanceCommand(const String &command) {
             "ADV_STATUS keyboard=%u sd=%u sd_error=%u fix=%u sats=%d mode=%s recording=%u "
             "channel=%u rows=%lu ap=%lu ap_per_min=%lu bt=%lu nodes=%u/%u axon=%u axon_hits=%lu "
             "battery=%u battery_mv=%u theme=%s led=%s saver=%s interp=%lu heap=%lu\n",
-            keyboardReady, sdReady, sdWriteError, gpsHasFreshFix(), satelliteCount(),
+            keypad.ready, sdReady, sdWriteError, gpsHasFreshFix(), satelliteCount(),
             captureModeName(captureMode), wardriveStarted, currentScanChannel,
             (unsigned long)observationCount, (unsigned long)totalApCount, (unsigned long)apRate,
             (unsigned long)totalBtCount, nodes.online, nodes.configured, axonDetectionEnabled,

@@ -166,6 +166,10 @@ remains the provisioning path; then flash this master without touching NVS.
 
 ## Maintenance / destructive format
 
+Use **Nodes → U** for [routine C5 OTA](../../docs/node-ota.md).
+Send `!HW` over USB at 115200 with a newline for [hardware counters](../../docs/hardware-performance.md).
+It leaves the active screen alone.
+
 USB at 115200 accepts newline-terminated !STATUS, !PAUSE, !RUN, !EJECT,
 !AP, !BT, !NODES. The exact command !FORMAT_SD erases the ADV's inserted
 SD card as FAT32, then remounts and verifies a 4 KiB write/read. It works on

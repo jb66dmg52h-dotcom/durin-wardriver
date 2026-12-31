@@ -65,7 +65,9 @@ def main():
         "adv-wardriver/.pio/build/cardputer_adv",
         [(0, "bootloader.bin"), (0x8000, "partitions.bin"), (0x10000, "firmware.bin")],
         "This ADV includes the matching C5 application. For paired, bootstrapped\n"
-        "nodes open Nodes and press U after updating the ADV. No SD copy is needed.",
+        "nodes, open Nodes and press U after updating the ADV. Leave all devices\n"
+        "powered until VERIFIED. A full bar only means the bytes were sent. Retry\n"
+        "with U if needed. Confirmed builds are skipped. No SD copy is needed.",
         version,
     )
     node = package(

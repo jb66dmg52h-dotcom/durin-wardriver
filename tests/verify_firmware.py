@@ -34,6 +34,21 @@ def application(directory, chip, capacity):
     return data
 
 
+def verify_node_boot_report(node, directory):
+    # ESP-IDF app descriptor starts at byte 32. The ADV relies on its version
+    # and 32-byte ELF identifier when comparing a node with its embedded app.
+    version, project, identity = struct.unpack_from("<32s32s64x32s", node, 48)
+    if project.rstrip(b"\0") != b"cluster_node_c5" or not version[0] or b"\0" not in version:
+        raise ValueError("Missing C5 application name or version")
+    if identity != sha256((directory / "firmware.elf").read_bytes()).digest():
+        raise ValueError("C5 OTA boot identifier does not match the built ELF")
+    config = (directory / "config/sdkconfig.h").read_text(encoding="utf-8").splitlines()
+    if "#define CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE 1" not in config:
+        raise ValueError("C5 build must enable bootloader rollback")
+    version = version.split(b"\0", 1)[0].decode("ascii")
+    print(f"Verified C5 {version} boot ID and rollback config")
+
+
 def main():
     nvs = ("nvs", 1, 2, 0x9000, 0x6000)
     check_layout(ADV, [
@@ -55,6 +70,7 @@ def main():
         if not 0 < (directory / "bootloader.bin").stat().st_size <= limit:
             raise ValueError(f"Invalid bootloader size in {directory}")
     node = application(C5, 23, 0x200000)
+    verify_node_boot_report(node, C5)
     master = application(ADV, 9, 0x7F0000)
     # Inspect PlatformIO's flash offsets offline. Never write the padded images
     # to a paired device because the padding would overwrite NVS.

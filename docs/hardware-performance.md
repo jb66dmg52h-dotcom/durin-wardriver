@@ -1,0 +1,110 @@
+# Cardputer ADV and XIAO C5 performance
+
+These results cover ADV 0.48 and C5 0.4.1. The display and keypad numbers
+come from deterministic host tests. Measure current draw, real SPI latency,
+OTA reliability and temperature on the assembled cluster before drawing
+conclusions about battery runtime or field performance.
+
+## First upgrade on an assembled cluster
+
+Use the [OTA guide](node-ota.md). The factory and two 2 MiB C5 slots stay
+in place. An already current C5 answers a short status check, avoiding
+another full transfer and flash write. A legacy Durin node needs one
+normal transfer before it can report its running build. For an image of
+480,784 bytes, the previous Windows build, that saves 2,796 DATA packets
+per skipped node before retries. Each holds up to 172 bytes. The C5 now
+logs transfer milestones near 64 KiB boundaries and every error, and only
+writes its status LED when the requested level changes.
+
+[Seeed's board guide](https://wiki.seeedstudio.com/xiao_esp32c5_getting_started/)
+identifies the 8 MiB XIAO ESP32-C5. The existing build uses a 240 MHz CPU,
+brownout detection, rollback and an 8 KiB main task stack. External RAM
+is disabled in the inspected C5 configuration. These changes do not require
+it. The release check compares the application descriptor with the SHA-256
+of the actual C5 ELF, checks rollback configuration and checks the complete
+C5 application against its embedded copy in the ADV.
+
+## Display and keypad
+
+The [Cardputer ADV pinout](https://docs.m5stack.com/en/core/Cardputer-Adv)
+places a 240 × 135 LCD on a separate SPI bus and shares GPIO38 between
+backlight control and RGB power. Keep the existing 20 MHz display clock.
+Stop LED writes with the screen asleep and avoid repeating a steady color.
+Avoid PWM on the shared supply without checking the actual board.
+
+The pinned [Arduino_GFX indexed canvas](https://github.com/moononournation/Arduino_GFX/blob/00dcd6842c4fe10026468dee83511a4e8bfff50a/src/canvas/Arduino_Canvas_Indexed.cpp)
+sends the whole image on flush. That is 64,800 RGB565 pixel bytes per
+refresh, at least 25.92 ms on the 20 MHz wire, excluding commands and gaps.
+The existing 32,400-byte canvas now has a 72-byte change cache. It checks
+15 nine-row bands and the palette, then sends adjacent changed bands in
+one [indexed bitmap call](https://github.com/moononournation/Arduino_GFX/blob/00dcd6842c4fe10026468dee83511a4e8bfff50a/src/Arduino_TFT.cpp).
+A forced refresh, palette change, wake or canvas replacement invalidates
+the cache. The five-second redraw bounds stale pixels after a CRC collision
+or a missed write. Direct drawing remains available under memory pressure.
+
+| Ten seconds at 4 Hz, first frame included | Pixel bytes | Reduction |
+| --- | ---: | ---: |
+| Previous full refresh × 40 | 2,592,000 | — |
+| Static canvas, full redraws at 0 and 5 s | 129,600 | 95.0% |
+| One nine-row band changes each time | 293,760 | 88.7% |
+
+The test also compares every output pixel against the reference canvas
+across 400 mixed frames, including palette changes. A continuously changing
+full screen still needs the full payload and incurs the CRC cost. Drawing
+into the canvas still happens every refresh.
+
+The [M5Stack keypad driver](https://github.com/m5stack/M5Cardputer/blob/master/src/utility/Keyboard/KeyboardReader/TCA8418.cpp)
+uses the interrupt line. Durin checks active-low GPIO11, keeps I²C outside
+interrupts, drains one key per poll and has a 200 ms fallback. The
+[TI TCA8418 datasheet](https://www.ti.com/lit/ds/symlink/tca8418.pdf)
+describes the ten-entry FIFO, overflow and write-one-to-clear status. With
+a healthy idle pin, the host test counts 50 reads and zero clears in ten
+seconds. The old 20 ms loop would request 500 reads and 500 clears in the
+same ideal schedule. A FIFO overflow or three successive I/O errors starts
+two-second retries of the keypad alone. Lost keys cancel Shift and pending
+delete, upload and OTA confirmations.
+
+## Read measurements on the ADV
+
+At 115200 baud on USB, send `!HW` and a newline. The single `ADV_HW` line
+omits network names, identifiers and positions. Counters are cumulative
+since boot and may wrap. Subtract two samples from the same boot. Other
+serial output can contain private information.
+
+| Output | How to use it |
+| --- | --- |
+| `reset`, `battery_mv` | ESP reset reason code and smoothed battery ADC estimate. Verify rail dips with an instrument. |
+| `heap`, `largest`, `minimum`, `canvas` | Internal byte-addressable heap in bytes, largest block, low-water mark and whether the canvas is allocated. Compare against the [ESP-IDF heap metrics](https://docs.espressif.com/projects/esp-idf/en/v5.5.4/esp32s3/api-reference/system/heap_debug.html). |
+| `frames`, `skipped`, `rows`, `present_max_us` | Buffered UI refreshes, ones with no transfer, rows sent and peak comparison plus transfer time. Pixel bytes equal the row delta × 480. Boot, screen blanking and direct drawing are excluded. |
+| `sd_hz`, `flushes`, `flush_max_us` | Selected SD mount clock, scheduled or forced log flushes and peak flush call duration. This does not measure every filesystem operation or guarantee power-loss durability. |
+| `keypad`, `polls`, `errors`, `overflows`, `recoveries` | Ready state, serviced polls, runtime I/O errors, FIFO overflows and successful reinitializations. |
+
+## Bench priorities
+
+1. **Validate OTA with one accessible spare.** Start with a paired older
+   C5. Confirm its first upgrade verifies after reboot. Retry the same ADV
+   image and check for one skip without another transfer. With a spare and
+   known-good recovery path, test interrupted transfer, early boot reset
+   and an unavailable node. Compare running versions and pairing after each.
+   Then retry a partial four-node update. See [Espressif rollback behavior](https://docs.espressif.com/projects/esp-idf/en/v5.5.4/esp32c5/api-reference/system/ota.html).
+2. **Check responsiveness and memory.** Compare two one-minute samples on
+   a quiet settings page and then an animated page. Try key bursts, sleep,
+   pickup wake and repeated canvas release/restore. Look for stuck modifiers,
+   stale pixels, lost keys or a shrinking largest block. Use identical
+   power, brightness and page timing for a USB current-meter comparison.
+3. **Check shared storage.** The [LoRa-1262 cap](https://docs.m5stack.com/en/cap/Cap_LoRa-1262)
+   and SD share G14, G40 and G39, with G5 and G12 as their respective chip
+   selects. Keep other selects inactive while initializing SD, per
+   [Espressif's shared SPI guidance](https://docs.espressif.com/projects/esp-idf/en/v5.5.4/esp32s3/api-reference/peripherals/sdspi_share.html).
+   Compare peak flush time and read-back errors on two known-good cards with
+   expendable data. Keep the 4 MHz ceiling and slower fallbacks until wiring
+   and signal quality are verified. Do not trade durability for a faster
+   benchmark by disabling flushes.
+4. **Check supply under load.** Measure voltage at the farthest C5 during
+   startup, SD writes and OTA. Compare one node and four, powered from the
+   same source, and check reset reasons on both ends before changing power
+   settings. A USB input meter alone cannot see short dips at each node.
+
+Run `bash tests/run-hardware.sh` for the simulated display, keypad and boot
+decisions. Run `python tools/build.py` for the real image and layout checks.
+Neither command needs a connected board.

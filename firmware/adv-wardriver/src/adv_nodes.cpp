@@ -1,4 +1,7 @@
 #include "adv_nodes.h"
+#include "node_boot_check.h"
+#include <esp_app_desc.h>
+#include <esp_app_format.h>
 #include "node_writer.h"
 #include <Arduino.h>
 #include <esp_now.h>
@@ -28,12 +31,16 @@ QueueHandle_t queue;
 int8_t lastRssi[MAX_NODE_PEERS];
 struct NodeStats { uint32_t batches, observations, duplicates; } nodeStats[MAX_NODE_PEERS];
 cl_node_health nodeHealth[MAX_NODE_PEERS];
-enum UpdatePhase { UPDATE_IDLE, UPDATE_WAIT_NODE, UPDATE_BEGIN, UPDATE_DATA, UPDATE_END };
+enum UpdatePhase { UPDATE_IDLE, UPDATE_WAIT_NODE, UPDATE_BEGIN, UPDATE_DATA, UPDATE_END, UPDATE_VERIFY };
 AdvNodeUpdateStatus otaStatus;
 UpdatePhase updatePhase;
 const uint8_t *updateImage;
 uint8_t updatePeer, updateAttempts;
-uint32_t updateLastTxMs, updateTargetStartedMs, updateRequestSeq;
+uint32_t updateLastTxMs, updateRequestSeq;
+uint64_t transferBoot;
+NodeBootCheck bootCheck;
+const uint8_t *targetElf;
+constexpr uint8_t UNCONFIRMED = 254; // Local only, never a transfer ACK.
 uint8_t updateHash[32];
 struct Packet { uint8_t mac[6], data[CL_MAX_FRAME]; uint16_t length; int8_t rssi; };
 portMUX_TYPE lock = portMUX_INITIALIZER_UNLOCKED;
@@ -139,6 +146,9 @@ void finishUpdate(uint8_t error) {
 void advanceUpdate(uint8_t error) {
     if (error) {
         otaStatus.failed++;
+        otaStatus.failedMask |= 1u << (otaStatus.node - 1);
+        if (error == UNCONFIRMED)
+            otaStatus.unconfirmedMask |= 1u << (otaStatus.node - 1);
         if (!otaStatus.error) otaStatus.error = error;
         Serial.printf("Node OTA skipped node=%u error=%u completed=%u failed=%u total=%u\n",
                       otaStatus.node, error, otaStatus.completed, otaStatus.failed, otaStatus.total);
@@ -153,7 +163,39 @@ void advanceUpdate(uint8_t error) {
     updatePhase = UPDATE_WAIT_NODE;
     updateAttempts = 0;
     updateLastTxMs = updateRequestSeq = 0;
-    updateTargetStartedMs = millis();
+    bootCheck = NodeBootCheck(millis());
+}
+void verifyReboot() {
+    updatePhase = UPDATE_VERIFY;
+    updateRequestSeq = 0;
+    bootCheck = NodeBootCheck(millis(), transferBoot);
+}
+void applyCheck(NodeBootCheck::Result result) {
+    switch (result) {
+    case NodeBootCheck::WAIT:
+        return;
+    case NodeBootCheck::TRANSFER:
+        transferBoot = peers[updatePeer].boot;
+        updatePhase = UPDATE_BEGIN;
+        return;
+    case NodeBootCheck::CURRENT:
+    case NodeBootCheck::VERIFIED:
+        if (result == NodeBootCheck::CURRENT) ++otaStatus.current;
+        ++otaStatus.completed;
+        Serial.printf("Node OTA node=%u %s\n", otaStatus.node,
+                      result == NodeBootCheck::CURRENT ? "already current" : "boot verified");
+        advanceUpdate(0);
+        return;
+    case NodeBootCheck::DIFFERENT:
+        advanceUpdate(CL_OTA_ERR_IMAGE);
+        return;
+    case NodeBootCheck::OFFLINE:
+        advanceUpdate(CL_OTA_ERR_REQUEST);
+        return;
+    case NodeBootCheck::UNCONFIRMED:
+        advanceUpdate(UNCONFIRMED);
+        return;
+    }
 }
 void fillUpdateMeta(cl_msg &m) {
     m.length = CL_OTA_META;
@@ -187,19 +229,17 @@ bool sendUpdateFrame() {
 void serviceUpdate() {
     if (!otaStatus.active) return;
     uint32_t now = millis();
-    if (updatePhase == UPDATE_WAIT_NODE) {
-        if (peers[updatePeer].session) {
-            updatePhase = UPDATE_BEGIN;
-            updateAttempts = 0;
-            updateLastTxMs = 0;
-        } else if (now - updateTargetStartedMs > 30000) {
-            advanceUpdate(CL_OTA_ERR_REQUEST);
-            return;
-        }
+    if (updatePhase == UPDATE_WAIT_NODE || updatePhase == UPDATE_VERIFY) {
+        applyCheck(bootCheck.timeout(now));
+        return;
     }
-    if (updatePhase >= UPDATE_BEGIN &&
-        (!updateLastTxMs || now - updateLastTxMs >= 250)) {
+    if (!updateLastTxMs || now - updateLastTxMs >= 250) {
         if (updateAttempts >= 20) {
+            // A reboot may have swallowed the last transfer ACK.
+            if (updatePhase == UPDATE_END) {
+                verifyReboot();
+                return;
+            }
             advanceUpdate(CL_OTA_ERR_REQUEST);
             return;
         }
@@ -352,11 +392,29 @@ void advNodesService(bool capture) {
                 reply.ack = CL_SYNC_CAP_HEALTH | active2gMask(now);
                 cl_put64(reply.payload, p.boot);
                 cl_put64(reply.payload + 8, p.challenge);
-                send(i, reply);
+                bool target = otaStatus.active && i == updatePeer;
+                if (target && previousBoot && previousBoot != p.boot) {
+                    if (updatePhase == UPDATE_END && updateAttempts)
+                        verifyReboot(); // Lost END reply, new HELLO already here.
+                    else if (updatePhase >= UPDATE_BEGIN && updatePhase <= UPDATE_END) {
+                        advanceUpdate(CL_OTA_ERR_REQUEST);
+                        target = false;
+                    }
+                }
+                bool check = target && (updatePhase == UPDATE_WAIT_NODE || updatePhase == UPDATE_VERIFY);
+                if (check && bootCheck.probe(p.boot, m.ack))
+                    reply.ack |= CL_CAP_BOOT_REPORT;
+                if (send(i, reply) && check)
+                    applyCheck(bootCheck.synced(p.boot, m.ack, reply.seq));
             }
         } else if (m.type == CL_OTA_STATUS && otaStatus.active && i == updatePeer &&
+                   m.length == CL_BOOT_REPORT_BYTES &&
+                   (updatePhase == UPDATE_WAIT_NODE || updatePhase == UPDATE_VERIFY)) {
+            applyCheck(bootCheck.report(m, p.boot, p.session, targetElf));
+        } else if (m.type == CL_OTA_STATUS && otaStatus.active && i == updatePeer &&
+                   updatePhase >= UPDATE_BEGIN && updatePhase <= UPDATE_END &&
                    m.boot == p.boot && m.session == p.session && p.session &&
-                   m.length == 5 && m.ack == updateRequestSeq) {
+                   m.length == 5 && updateRequestSeq && m.ack == updateRequestSeq) {
             p.last_us = now;
             uint8_t result = m.payload[0];
             uint32_t next = cl_get32(m.payload + 1);
@@ -374,8 +432,7 @@ void advNodesService(bool capture) {
                 updateLastTxMs = 0;
             } else if (updatePhase == UPDATE_END && result == CL_OTA_COMPLETE &&
                        next == otaStatus.size) {
-                otaStatus.completed++;
-                advanceUpdate(0);
+                verifyReboot();
             } else status.rejected++;
         } else if (m.type == CL_BATCH && m.boot == p.boot && m.session == p.session && p.session) {
             if(m.length==2+CL_OBS_BYTES && m.payload[0]==CL_DELIVERY_VERSION) {
@@ -472,9 +529,23 @@ uint8_t advNodeDetails(AdvNodeDetail *details, uint8_t capacity) {
     }
     return count;
 }
+// ESP-IDF puts the app descriptor at the start of the first data segment.
+// Use byte offsets so the embedded blob need not be aligned.
+static constexpr size_t descOffset = sizeof(esp_image_header_t) + sizeof(esp_image_segment_header_t);
+static constexpr size_t elfOffset = descOffset + offsetof(esp_app_desc_t, app_elf_sha256);
+const char *advNodeImageVersion(const uint8_t *image, uint32_t size) {
+    if (!image || size < 4096 || size > 0x200000 || image[0] != ESP_IMAGE_HEADER_MAGIC ||
+        cl_get32(image + descOffset) != ESP_APP_DESC_MAGIC_WORD ||
+        !nonzero(image + elfOffset, 32)) return nullptr;
+    esp_image_header_t header;
+    memcpy(&header, image, sizeof(header));
+    if (header.chip_id != ESP_CHIP_ID_ESP32C5) return nullptr;
+    const char *version = reinterpret_cast<const char *>(image + descOffset +
+                                                         offsetof(esp_app_desc_t, version));
+    return *version && memchr(version, 0, sizeof(esp_app_desc_t::version)) ? version : nullptr;
+}
 bool advNodesUpdateStart(const uint8_t *image, uint32_t size) {
-    if (!image || size < 4096 || size > 0x200000 || image[0] != 0xe9 ||
-        !config.count || !queue || otaStatus.active) return false;
+    if (!advNodeImageVersion(image, size) || !config.count || !queue || otaStatus.active) return false;
     mbedtls_sha256_context sha;
     mbedtls_sha256_init(&sha);
     bool ok = mbedtls_sha256_starts(&sha, 0) == 0 &&
@@ -492,9 +563,15 @@ bool advNodesUpdateStart(const uint8_t *image, uint32_t size) {
     updatePhase = UPDATE_WAIT_NODE;
     updateAttempts = 0;
     updateLastTxMs = updateRequestSeq = 0;
-    updateTargetStartedMs = millis();
+    targetElf = image + elfOffset;
+    bootCheck = NodeBootCheck(millis());
     Serial.printf("Node OTA started source=flash size=%lu nodes=%u\n",
                   static_cast<unsigned long>(size), otaStatus.total);
     return true;
 }
-AdvNodeUpdateStatus advNodesUpdateStatus() { return otaStatus; }
+AdvNodeUpdateStatus advNodesUpdateStatus() {
+    AdvNodeUpdateStatus view = otaStatus;
+    view.checking = updatePhase == UPDATE_WAIT_NODE;
+    view.verifying = updatePhase == UPDATE_VERIFY;
+    return view;
+}
