@@ -9,27 +9,27 @@ application address to `0x20000`. Do not remove that override: PlatformIO
 otherwise selects OTA slot 0 at `0x220000` while initial OTA metadata is blank,
 leaving a new node without a bootable factory application.
 
-Flash the four files in `artifacts/node-c5-ota/` at the offsets in `flash_args`.
-Do not erase the chip first and do not use a padded merged image; either action would
-erase the node's pairing data. With esptool installed, the equivalent command is:
+Follow the [build guide](build-and-provision.md). For the initial USB
+bootstrap, use the four separate files in
+`firmware/node-c5/.pio/build/seeed_xiao_esp32c5/`. Verify the device, its
+flash size and NVS layout before writing. A full erase or padded merged image
+can destroy pairing data. For a fresh node, run this command from the C5
+output directory with esptool 5 installed.
 
 ```sh
 python -m esptool --chip esp32c5 --port PORT --baud 460800 \
   --before default-reset --after hard-reset write-flash \
   --flash-mode dio --flash-freq 80m --flash-size 8MB \
   0x2000 bootloader.bin 0x8000 partitions.bin \
-  0xf000 ota_data_initial.bin 0x20000 node-c5.bin
+  0xf000 ota_data_initial.bin 0x20000 firmware.bin
 ```
 
-After assembly, copy the new C5 application image to the ADV SD card as
-`/node-c5.bin`. On the ADV, open **Nodes** and press `U`. DURIN stops capture and
-updates each paired node sequentially over encrypted, application-authenticated
-ESP-NOW. The screen shows the active node and byte progress.
-
-For the v0.16 capture-scheduler release, flash the ADV application first. Its
-embedded `/node-c5.bin` is C5 v0.3.0-scheduler, so the Nodes-page OTA action can
-stage and install the matching image without removing the cluster from its case.
-The capability handshake remains compatible with the preceding v0.15 node image.
+For later updates, install the newly built ADV application on the Cardputer.
+The build has already embedded the matching C5 `firmware.bin`. The updater
+uses that embedded image and ignores SD card copies. Open **Nodes** and
+press `U` on the ADV. DURIN stops capture and updates each paired node
+sequentially over encrypted, application-authenticated ESP-NOW. The screen
+shows the active node and byte progress.
 
 The node writes only to its inactive slot, acknowledges the next committed offset,
 checks the complete SHA-256 and ESP application image, then switches boot slots. A

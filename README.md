@@ -4,6 +4,23 @@ Public source for the Durin standalone-first passive wardriver: Cardputer ADV
 master, ESP32-C5 nodes, GNSS, SD logging, Wi-Fi/BLE capture, ESP-NOW clustering,
 and receive-only MeshCore support.
 
+## Build the Cardputer ADV and C5 nodes
+
+Start in the repository root with Git and a Python 3.12 virtual environment
+activated. The first build downloads the pinned platform, compilers and libraries.
+
+```sh
+python -m pip install platformio==6.1.19
+pio run -d firmware/adv-wardriver
+python tests/verify_firmware.py
+```
+
+The ADV build also builds the companion and embeds its application. The last
+command verifies the two images and their flash layouts offline. No board, SD
+card, credentials or prebuilt firmware is required. See the
+[build guide](docs/build-and-provision.md) for output paths and the
+[C5 update guide](docs/node-ota.md) for the one-time USB bootstrap.
+
 ## Collaboration
 
 This repository is public. Your friend can clone it, open issues, and submit

@@ -52,6 +52,12 @@ def main():
             raise ValueError(f"Invalid bootloader size in {directory}")
     node = application(C5, 23, 0x200000)
     master = application(ADV, 9, 0x7F0000)
+    # Inspect PlatformIO's flash offsets offline. Never write the padded images
+    # to a paired device because the padding would overwrite NVS.
+    for directory, app, offset in ((C5, node, 0x20000), (ADV, master, 0x10000)):
+        flash = (directory / "firmware.factory.bin").read_bytes()
+        if not flash.startswith(app, offset) or flash[0x9000:0xF000] != b"\xff" * 0x6000:
+            raise ValueError(f"Wrong application offset or overlapping NVS in {directory}")
     if master.count(node) != 1:
         raise ValueError("Expected one byte-for-byte copy of the C5 app in the ADV app")
     print(f"Verified both partition tables and bootloader sizes. "

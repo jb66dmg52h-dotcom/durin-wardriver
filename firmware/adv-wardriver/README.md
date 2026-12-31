@@ -143,19 +143,18 @@ No live upload was authorized as part of the flash test.
 
 ## Build / flash safety
 
-The public snapshot needs additional inputs before a board build can be verified.
-Both PlatformIO projects reference a local `partitions.csv`. The ADV project
-also embeds `node-c5.bin`. These three inputs are absent from the initial public
-commit. Confirm the partition layouts and matching node artifact with the
-maintainer. Do not guess flash offsets or commit local binaries.
+Run `pio run` in this folder with PlatformIO Core 6.1.19. The
+[clean checkout instructions](../../docs/build-and-provision.md) include
+installation and an offline verification command. The build creates the
+C5 application from the sibling project, stages it under `.pio/` and checks
+that the ADV image contains it. Both projects include their partition CSVs.
+No manual binary copy is needed.
 
-With those inputs available, run `pio run` in this folder.
 Pinned platform 55.03.39, Arduino 3.3.9, GFX 1.6.7, TinyGPSPlus 1.1.0,
 NeoPixel 1.12.3, RadioLib 7.7.1, and MeshCore commit `81dbae5`.
 ESP32-S3, 8 MB flash, no PSRAM requirement. The MeshCore Bluetooth companion
 stack is not compiled or instantiated.
-The separate node build uses the repository's pinned ESP-IDF and
-tools/build.sh node-c5.
+For initial C5 installation, see [node bootstrap](../../docs/node-ota.md).
 
 Use the separate bootloader at 0x0, partition table at 0x8000, application at
 0x10000. NVS remains at 0x9000, length 0x6000. The upload hook removes Arduino's
