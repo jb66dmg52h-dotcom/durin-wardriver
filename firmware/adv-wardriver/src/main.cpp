@@ -118,6 +118,29 @@ volatile bool bleScanRunning = false;
 volatile bool bleResultsReady = false;
 volatile bool bleScanCancelled = false;
 bool sdReady = false;
+struct SdCapacity {
+    uint64_t total = 0;
+    uint64_t used = 0;
+};
+
+bool readSdCapacity(SdCapacity &capacity) {
+    if (!sdReady) {
+        capacity = {};
+        return false;
+    }
+    for (uint8_t attempt = 0; attempt < 3; ++attempt) {
+        uint64_t total = SD.totalBytes();
+        uint64_t used = SD.usedBytes();
+        if (total && used <= total) {
+            capacity.total = total;
+            capacity.used = used;
+            return true;
+        }
+        delay(5);
+    }
+    capacity = {};
+    return false;
+}
 bool gpsPortReady = false;
 bool uploadMode = false;
 bool sdWriteBusy = false;
@@ -1724,13 +1747,16 @@ void refreshUi(bool force) {
         advText(5, 118, String("Checksum errors ") + gps.failedChecksum(), COLOR_TEXT_MUTED);
     } else if (activeScreen == SCREEN_STORAGE) {
         loadStorageFileList();
+        SdCapacity storageCapacity;
+        bool storageCapacityOk = readSdCapacity(storageCapacity);
         if (storageIndexRunning || storageIndexStartPending)
             advText(5, 23, "INDEXING...", COLOR_ORANGE);
         else
             advText(5, 23,
-                    sdReady ? String("Files ") + storageFileCount + "  " +
-                                  String((SD.totalBytes() - SD.usedBytes()) / 1048576) + " MB free"
-                            : "SD NOT MOUNTED",
+                    !sdReady ? "SD NOT MOUNTED" :
+                    !storageCapacityOk ? "SD CAPACITY CHECKING" :
+                    String("Files ") + storageFileCount + "  " +
+                        String((storageCapacity.total - storageCapacity.used) / 1048576) + " MB free",
                     COLOR_CYAN);
         for (size_t row = 0; row < 4 && storageTopIndex + row < storageFileCount; row++) {
             size_t i = storageTopIndex + row;
@@ -2014,7 +2040,8 @@ bool ensureLogFile() {
     if (logFile) {
         return true;
     }
-    if (!sdReady || drive::space(SD.totalBytes(), SD.usedBytes()) != drive::Check::Ready) {
+    SdCapacity capacity;
+    if (!readSdCapacity(capacity) || drive::space(capacity.total, capacity.used) != drive::Check::Ready) {
         sdWriteError = true;
         return false;
     }
@@ -2136,10 +2163,12 @@ void initStorage() {
         if (!SD.exists("/wardrive")) {
             SD.mkdir("/wardrive");
         }
+        SdCapacity capacity;
+        bool capacityOk = readSdCapacity(capacity);
         Serial.printf("SD init ok hz=%lu card_type=%u card_size=%llu total=%llu\n",
                       static_cast<unsigned long>(sdInitFrequencyHz), SD.cardType(),
                       static_cast<unsigned long long>(SD.cardSize()),
-                      static_cast<unsigned long long>(SD.totalBytes()));
+                      static_cast<unsigned long long>(capacityOk ? capacity.total : 0));
     } else {
         Serial.println("SD init failed all speeds");
     }
@@ -2875,9 +2904,10 @@ drive::Check checkDrive(bool preview) {
             return sdReady;
         },
         []() {
-            uint64_t total = SD.totalBytes(), used = SD.usedBytes();
-            if (total >= used) checkedFreeMiB = (total - used) / 1048576;
-            return drive::space(total, used);
+            SdCapacity capacity;
+            if (!readSdCapacity(capacity)) return drive::space(0, 0);
+            checkedFreeMiB = (capacity.total - capacity.used) / 1048576;
+            return drive::space(capacity.total, capacity.used);
         },
         // initStorage already verified a newly mounted card.
         [mounted]() { return !mounted || verifyStorageReadWrite(); },
@@ -3627,8 +3657,10 @@ void printBleStatus() {
 void printStorageStatus() {
     uint8_t cardType = sdReady ? SD.cardType() : CARD_NONE;
     uint64_t cardSize = sdReady ? SD.cardSize() : 0;
-    uint64_t totalBytes = sdReady ? SD.totalBytes() : 0;
-    uint64_t usedBytes = sdReady ? SD.usedBytes() : 0;
+    SdCapacity capacity;
+    bool capacityOk = readSdCapacity(capacity);
+    uint64_t totalBytes = capacityOk ? capacity.total : 0;
+    uint64_t usedBytes = capacityOk ? capacity.used : 0;
     Serial.printf(
         "SD ready=%s card_type=%u spi_hz=%lu card_size=%llu total=%llu used=%llu\n",
         sdReady ? "yes" : "no", cardType,
@@ -6128,9 +6160,11 @@ void handleSerialCommands() {
             if (logFile) {
                 finalizeActiveLogFile();
             }
-            initStorage();
-            printStorageStatus();
-            Serial.println("--- END SD REINIT ---");
+            Serial.println("SD REINIT rebooting for a clean mount");
+            USB_CONSOLE.flush();
+            delay(20);
+            ESP.restart();
+            return;
         } else if (command == 'P' || command == 'p') {
             printButtonStatus();
         } else if (command == 'U' || command == 'u') {
