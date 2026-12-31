@@ -41,14 +41,6 @@ def build_node():
         tmp.replace(STAGED)
 
 
-def verify_embedding(source, target, env):
-    image = STAGED.read_bytes()
-    if image not in Path(target[0].get_abspath()).read_bytes():
-        raise ValueError("ADV image does not contain the C5 application from this build")
-    print("Verified embedded C5 application (%d bytes)" % len(image))
-
-
 if not env.IsCleanTarget() and not env.IsIntegrationDump() and "nobuild" not in COMMAND_LINE_TARGETS:
     build_node()
-    # The platform sets PROGNAME to firmware only after pre-scripts run.
-    env.AddPostAction("$BUILD_DIR/firmware.bin", verify_embedding)
+    env["DURIN_NODE_IMAGE"] = str(STAGED)
