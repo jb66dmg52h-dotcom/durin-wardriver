@@ -25,10 +25,12 @@
 #include "adv_nodes.h"
 #include "display_bands.h"
 #include "adv_keypad.h"
+#include "drive_check.h"
 #include "axon_detector.h"
 #include "config.h"
 #include "node_writer.h"
 #include "wdg_http.h"
+#include "wdg_receipt.h"
 static uint32_t nodeDrive;
 #include "../../common/node_auto.h"
 #include "mesh_radio.h"
@@ -120,6 +122,9 @@ bool gpsPortReady = false;
 bool uploadMode = false;
 bool sdWriteBusy = false;
 bool sdWriteError = false;
+drive::Check lastCheck = drive::Check::Ready;
+bool showDriveCheck = false;
+uint32_t checkedFreeMiB;
 bool wardriveStarted = false;
 bool serialDumpLockout = false;
 bool wardriveManualPaused = false;
@@ -342,7 +347,6 @@ enum StorageAction : uint8_t {
 StorageFileItem storageFiles[MAX_STORAGE_FILE_ITEMS];
 UploadCandidate uploadCandidates[MAX_PENDING_UPLOAD_FILES];
 char cleanupPaths[MAX_EMPTY_CLEANUP_FILES][48] = {};
-bool cleanupEmpty[MAX_EMPTY_CLEANUP_FILES] = {};
 File storageIndexDir;
 size_t storageFileCount = 0;
 size_t storageSelectedIndex = 0;
@@ -476,6 +480,7 @@ void invalidateUi();
 void updateBattery();
 void initStorage();
 void feedGps();
+drive::Check checkDrive(bool preview);
 void startWardrive();
 void stopWardrive(bool manual);
 LogStats readLogStats();
@@ -1114,6 +1119,7 @@ void setScreen(UiScreen screen) {
     if (activeScreen == screen) {
         return;
     }
+    showDriveCheck = false;
     confirmNodeUpdate = false;
     if (activeScreen == SCREEN_STORAGE && screen != SCREEN_STORAGE &&
         (storageIndexRunning || storageIndexStartPending)) {
@@ -1355,6 +1361,10 @@ void serviceButtons() {
             return;
         }
     }
+    if (activeScreen == SCREEN_DASHBOARD && key == 't' && !wardriveStarted) {
+        checkDrive(true);
+        return;
+    }
     if (activeScreen == SCREEN_NODES && key == '\r') {
         bool enabled = toggleNodeMode();
         setStorageNotice(enabled ? "CLUSTER: HOME CH6" : "SOLO / AUTO WATCHING");
@@ -1366,6 +1376,7 @@ void serviceButtons() {
         nextScreen();
     else if (key == '\b' || key == 96) {
         storageActionMode = false;
+        showDriveCheck = false;
         setScreen(SCREEN_DASHBOARD);
     } else if (key == 'p' || key == ' ') {
         if (wardriveStarted)
@@ -1533,6 +1544,22 @@ void refreshUi(bool force) {
         }
         advText(5, 126, hint, COLOR_WHITE);
         advText(180, 126, "OPT close", COLOR_TEXT_MUTED);
+    } else if (activeScreen == SCREEN_DASHBOARD && showDriveCheck && !wardriveStarted) {
+        bool ok = lastCheck == drive::Check::Ready;
+        advText(5, 22, drive::reason(lastCheck), ok ? COLOR_GREEN : COLOR_RED, 2);
+        bool sdOk = sdReady && !sdWriteError && checkedFreeMiB >= 16;
+        advText(5, 47, sdReady ? String("SD   ") + checkedFreeMiB + " MiB free" : String("SD   Not mounted"),
+                sdOk ? COLOR_CYAN : COLOR_ORANGE);
+        const bool writer = nodes.writerReady && nodes.inboxReady;
+        advText(5, 62, String("Node storage   ") + (writer ? "OK" : "OFF") +
+                    "    Online " + nodes.online + "/" + nodes.configured,
+                writer || !nodes.configured ? COLOR_WHITE : COLOR_ORANGE);
+        advText(5, 77, gpsHasFreshFix() ? "GPS  Ready" : "GPS  Waiting for fix",
+                gpsHasFreshFix() ? COLOR_GREEN : COLOR_ORANGE);
+        uint8_t pct = ui_battery_percent(batteryMillivolts, BATTERY_EMPTY_MV, BATTERY_FULL_MV);
+        advText(5, 92, batteryMillivolts ? String("Battery  ") + pct + "%" : String("Battery  Unknown"),
+                !batteryMillivolts || pct <= 15 ? COLOR_ORANGE : COLOR_WHITE);
+        advText(5, 116, ok ? "R start    T recheck    Back close" : "T retry    Back close", COLOR_CYAN);
     } else if (activeScreen == SCREEN_DASHBOARD) {
         bool storageHealthy = sdReady && !sdWriteError;
         if (wardriveStarted && !storageHealthy) {
@@ -1540,6 +1567,7 @@ void refreshUi(bool force) {
         } else {
             advText(5, 22,
                     wardriveStarted        ? "REC"
+                    : !storageHealthy      ? "CHECK SD"
                     : wardriveManualPaused ? "STOPPED"
                     : gpsHasFreshFix()     ? "READY"
                                            : "WAIT GPS",
@@ -1571,6 +1599,8 @@ void refreshUi(bool force) {
             advText(4 + (153 - static_cast<int>(rateText.length()) * 6) / 2, 122, rateText,
                     COLOR_TEXT_MUTED);
         }
+        if (!wardriveStarted)
+            advText(12, 120, "T check    R start", COLOR_CYAN);
         advText(176, 50, "SATS", COLOR_MAGENTA, 2);
         uint8_t satsSize = ui_counter_text_size(sats.length());
         advText(164 + (73 - static_cast<int>(sats.length()) * 6 * satsSize) / 2, 79, sats,
@@ -1659,6 +1689,7 @@ void refreshUi(bool force) {
                     : String("U UPDATE  ") + target + "  (BUILT IN)";
             advText(5, 105, otaLine, nodeUpdate.failed ? COLOR_ORANGE : COLOR_TEXT_MUTED);
             const char *nodeMode = !nodes.configured          ? "NO PAIRING IN NVS"
+                                   : !nodes.writerReady || !nodes.inboxReady ? "NODE STORAGE OFF / T ON HOME"
                                    : nodeAutoState.suppressed ? "AUTO OFF / ENTER ENABLE"
                                    : nodes.online             ? "AUTO: NODE CONNECTED"
                                    : nodeAutoState.probing    ? "AUTO: SEARCHING CH6"
@@ -1983,7 +2014,7 @@ bool ensureLogFile() {
     if (logFile) {
         return true;
     }
-    if (!sdReady || SD.totalBytes() - SD.usedBytes() < 16 * 1024 * 1024) {
+    if (!sdReady || drive::space(SD.totalBytes(), SD.usedBytes()) != drive::Check::Ready) {
         sdWriteError = true;
         return false;
     }
@@ -1998,10 +2029,10 @@ bool verifyStorageReadWrite() {
         Serial.println("SD VERIFY mkdir failed");
         return false;
     }
-    if (SD.exists(SD_TEST_PATH) && !SD.remove(SD_TEST_PATH)) {
-        Serial.printf("SD VERIFY stale cleanup failed path=%s\n", SD_TEST_PATH);
-        return false;
-    }
+    // Never remove a pre-existing file as part of a pre-drive check.
+    snprintf(SD_TEST_PATH, sizeof(SD_TEST_PATH), "/wardrive/T%07lX.TMP",
+             (unsigned long)(esp_random() & 0x0fffffff));
+    if (SD.exists(SD_TEST_PATH)) return false;
     File file = SD.open(SD_TEST_PATH, FILE_WRITE);
     if (!file) {
         Serial.printf("SD VERIFY open-write failed path=%s errno=%d\n", SD_TEST_PATH, errno);
@@ -2603,6 +2634,14 @@ void restoreCaptureRadio() {
 }
 
 void setCaptureMode(CaptureMode mode) {
+    if (wardriveStarted && mode == CAPTURE_AP && !nodeAutoState.suppressed) {
+        auto nodes = advNodesStatus();
+        if (nodes.configured && (!nodes.writerReady || !nodes.inboxReady)) {
+            setScreen(SCREEN_NODES);
+            refreshUi(true);
+            return;
+        }
+    }
     if (mode != captureMode && !uploadRunning && !uploadMode)
         advNodesSet(false);
     if (mode == captureMode || uploadRunning || uploadMode) {
@@ -2639,6 +2678,10 @@ bool toggleNodeMode() {
         nodeAutoState.suppressed = true;
         return advNodesSet(false);
     }
+    if (!nodes.writerReady || !nodes.inboxReady) {
+        setScreen(SCREEN_NODES);
+        return false;
+    }
     nodeAutoState.suppressed = false;
     stopCaptureScan();
     shutdownBleScanner();
@@ -2650,8 +2693,8 @@ void serviceNodeAutoDetect() {
     if (advNodesUpdateStatus().active)
         return;
     auto before = advNodesStatus();
-    bool allowed =
-        wardriveStarted && captureMode == CAPTURE_AP && !uploadMode && !uploadRunning && sdReady;
+    bool allowed = wardriveStarted && captureMode == CAPTURE_AP && !uploadMode &&
+                   !uploadRunning && sdReady && before.writerReady && before.inboxReady;
     bool wasProbing = nodeAutoState.probing;
     node_auto_action action =
         node_auto_step(&nodeAutoState, millis(), allowed, before.configured, before.enabled,
@@ -2814,19 +2857,56 @@ void serviceBleWatchdog() {
     lastBleScanFinishedMs = millis();
 }
 
-void startWardrive() {
-    if (wardriveStarted) {
-        return;
+drive::Check checkDrive(bool preview) {
+    auto nodes = advNodesStatus();
+    bool cluster = captureMode == CAPTURE_AP && nodes.configured &&
+                   (nodes.enabled || !nodeAutoState.suppressed);
+    bool busy = wardriveStarted || logFile || meshRadioStatus().logOpen || uploadRequested ||
+                !ui_capture_start_allowed(uploadRunning || uploadMode || advNodesUpdateStatus().active);
+    bool mounted = sdReady;
+    if (!busy) {
+        checkedFreeMiB = 0;
+        updateBattery();
     }
+    auto result = drive::run(busy, advNodeWritesPending(), cluster,
+        []() {
+            invalidateStorageList();
+            if (!sdReady) initStorage();
+            return sdReady;
+        },
+        []() {
+            uint64_t total = SD.totalBytes(), used = SD.usedBytes();
+            if (total >= used) checkedFreeMiB = (total - used) / 1048576;
+            return drive::space(total, used);
+        },
+        // initStorage already verified a newly mounted card.
+        [mounted]() { return !mounted || verifyStorageReadWrite(); },
+        []() { return recoverNodeWrites("/sd/wardrive"); },
+        []() { return advNodesCheckStorage(); });
+    if (!busy) {
+        if (result != drive::Check::Draining)
+            sdWriteError = result != drive::Check::Ready && result != drive::Check::Writer;
+        if (preview || result != drive::Check::Ready) {
+            pageMenuOpen = false;
+            setScreen(SCREEN_DASHBOARD);
+            lastCheck = result;
+            showDriveCheck = true;
+            refreshUi(true);
+        }
+    }
+    nodes = advNodesStatus();
+    Serial.printf("ADV_CHECK result=%s free_mib=%lu writer=%u inbox=%u cluster=%u "
+                  "gps=%u battery_mv=%u online=%u/%u\n", drive::reason(result),
+                  (unsigned long)checkedFreeMiB, nodes.writerReady, nodes.inboxReady,
+                  cluster, gpsHasFreshFix(), batteryMillivolts, nodes.online, nodes.configured);
+    return result;
+}
+
+void startWardrive() {
+    if (wardriveStarted || checkDrive(false) != drive::Check::Ready) return;
+    showDriveCheck = false;
     wardriveManualPaused = false;
     serialDumpLockout = false;
-    if (!sdReady)
-        initStorage();
-    if (!ui_capture_start_allowed(uploadRunning || uploadMode || advNodesUpdateStatus().active)) {
-        Serial.println("Wardrive start refused: busy");
-        refreshUi(true);
-        return;
-    }
 
     nodeDrive = esp_random();
     wardriveStarted = true;
@@ -3870,16 +3950,21 @@ bool handleSettingsKey(char key) {
     return true;
 }
 
-String wdgMarkerPath(const String &csvPath) {
-    int dot = csvPath.lastIndexOf('.');
-    if (dot < 0) {
-        return csvPath + ".WDG";
-    }
-    return csvPath.substring(0, dot) + ".WDG";
+bool serviceReceiptRead() {
+    serviceBusyWork(uploadRunning);
+    return !uploadRunning || !uploadCancelRequested;
 }
 
-WdgResult fileReceipt(const String &path) {
-    return wdg::readReceipt(SD, wdgMarkerPath(path).c_str());
+WdgResult fileReceipt(const String &path, bool verify = true) {
+    return wdg::readReceipt(SD, path.c_str(), serviceReceiptRead, verify);
+}
+
+// Recheck after finalizing an active file, which can also change its name.
+WdgResult beginWdgFile(const String &path, wdg::FileId &before) {
+    auto state = fileReceipt(path);
+    if (state != WdgResult::Pending) return state;
+    return wdg::identify(SD, path.c_str(), before, serviceReceiptRead)
+               ? WdgResult::Pending : WdgResult::CheckSD;
 }
 
 bool deleteUploadedLocalCopy(const String &path);
@@ -3917,22 +4002,22 @@ size_t collectPendingWdgFiles(UploadQueueStats &stats, bool cleanupUploaded) {
             else
                 ++stats.meshFiles;
             bool empty = csv && bytes <= WIGLE_HEADER_ONLY_BYTES;
-            auto receipt = empty ? WdgResult::Pending : fileReceipt(path);
-            if (empty)
-                ++stats.headerOnly;
-            else
+            auto receipt = fileReceipt(path, !wardriveStarted);
+            if (empty) ++stats.headerOnly;
+            // Even a truncated header-only file can have an older receipt.
+            if (!empty || receipt != WdgResult::Pending)
                 stats.consider(uploadCandidates, path.c_str(), bytes, receipt);
 
             // Do not mutate the directory while enumerating it. A local skip
             // or an unreadable marker must never authorize cleanup.
-            if (cleanupUploaded && AUTO_DELETE_UPLOADED_CSV && (empty || wdg::delivered(receipt))) {
+            if (cleanupUploaded && AUTO_DELETE_UPLOADED_CSV && wdg::delivered(receipt)) {
                 if (path.length() >= sizeof(cleanupPaths[0])) {
                     ++stats.check;
                 } else if (cleanupCount == MAX_EMPTY_CLEANUP_FILES) {
                     ++stats.cleanupOverflow;
                 } else {
                     path.toCharArray(cleanupPaths[cleanupCount], sizeof(cleanupPaths[0]));
-                    cleanupEmpty[cleanupCount++] = empty;
+                    ++cleanupCount;
                 }
             }
         }
@@ -3942,22 +4027,14 @@ size_t collectPendingWdgFiles(UploadQueueStats &stats, bool cleanupUploaded) {
     dir.close();
 
     for (size_t i = 0; i < cleanupCount && !uploadCancelRequested; ++i) {
-        if (cleanupEmpty[i]) {
-            if (SD.remove(cleanupPaths[i]))
-                ++stats.emptyCleaned;
-            else
-                ++stats.emptyCleanupFailed;
-        } else if (deleteUploadedLocalCopy(cleanupPaths[i])) {
+        if (deleteUploadedLocalCopy(cleanupPaths[i])) {
             ++stats.cleaned;
         } else {
             ++stats.cleanupFailed;
         }
         serviceBusyWork(false);
     }
-    if (stats.emptyCleaned) {
-        cachedLogStatsValid = false;
-        invalidateStorageList();
-    }
+
     return stats.pending;
 }
 
@@ -3966,12 +4043,12 @@ void printUploadQueueSummary() {
     size_t pendingCount = collectPendingWdgFiles(stats);
     Serial.printf(
         "WDG queue csv=%lu mesh=%lu pending=%lu uploaded=%lu header_only=%lu overflow=%lu "
-        "cleanup_overflow=%lu check=%lu skipped=%lu\n",
+        "cleanup_overflow=%lu check=%lu skipped=%lu review=%lu\n",
         static_cast<unsigned long>(stats.csvFiles), static_cast<unsigned long>(stats.meshFiles),
         static_cast<unsigned long>(stats.pending), static_cast<unsigned long>(stats.uploaded),
         static_cast<unsigned long>(stats.headerOnly), static_cast<unsigned long>(stats.overflow),
         static_cast<unsigned long>(stats.cleanupOverflow), static_cast<unsigned long>(stats.check),
-        static_cast<unsigned long>(stats.skipped));
+        static_cast<unsigned long>(stats.skipped), static_cast<unsigned long>(stats.review));
     for (size_t i = 0; i < pendingCount; ++i) {
         Serial.printf("WDG pending[%u] path=%s bytes=%lu\n", static_cast<unsigned>(i),
                       uploadCandidates[i].path,
@@ -3993,10 +4070,11 @@ void setStorageNotice(const String &notice) {
     storageNoticeMs = millis();
 }
 
-WdgResult finishWdgFile(const String &path, WdgResult result, int status) {
+WdgResult finishWdgFile(const String &path, const wdg::FileId &before,
+                        WdgResult result, int status) {
     if (uploadCancelRequested)
         return WdgResult::Failed;
-    result = wdg::saveReceipt(SD, wdgMarkerPath(path).c_str(), result, status);
+    result = wdg::saveReceipt(SD, path.c_str(), before, result, status, serviceReceiptRead);
     invalidateStorageList();
     if (result == WdgResult::CheckSD)
         Serial.println("WDG receipt write or verification failed");
@@ -4010,16 +4088,18 @@ WdgResult finishWdgFile(const String &path, WdgResult result, int status) {
 }
 
 bool deleteUploadedLocalCopy(const String &csvPath) {
-    String markerPath = wdgMarkerPath(csvPath);
-    bool removed = !SD.exists(csvPath) || SD.remove(csvPath);
+    // Never trust a stale directory listing or an earlier upload decision.
+    wdg::ReceiptPaths markers(csvPath.c_str());
+    if (!markers.kind || !wdg::delivered(fileReceipt(csvPath))) return false;
+    bool removed = SD.remove(csvPath);
     if (!removed) {
         Serial.printf("WDG uploaded file retained delete_failed path=%s\n", csvPath.c_str());
         invalidateStorageList();
         return false;
     }
 
-    if (SD.exists(markerPath) && !SD.remove(markerPath)) {
-        Serial.printf("WDG orphan marker cleanup failed path=%s\n", markerPath.c_str());
+    if (SD.exists(markers.current) && !SD.remove(markers.current)) {
+        Serial.println("WDG orphan marker cleanup failed");
     }
     cachedLogStatsValid = false;
     invalidateStorageList();
@@ -4190,14 +4270,17 @@ void serviceStorageFileIndex() {
             String path = entryPath("/wardrive", entry.name());
             if (storageLogPath(path)) {
                 uint32_t bytes = entry.size();
-                if (csvLogPath(path) && bytes <= WIGLE_HEADER_ONLY_BYTES) {
+                entry.close(); // Leave a handle free for the receipt and source.
+                auto receipt = fileReceipt(path, !wardriveStarted);
+                if (csvLogPath(path) && bytes <= WIGLE_HEADER_ONLY_BYTES &&
+                    receipt == WdgResult::Pending) {
                     ++storageIndexHeaderOnly;
                 } else {
                     StorageFileItem item;
                     item.path = path;
                     item.name = fileNameFromPath(path);
                     item.bytes = bytes;
-                    item.receipt = fileReceipt(path);
+                    item.receipt = receipt;
                     addStorageFileItem(item);
                 }
             } else if (path.endsWith(".WDG")) {
@@ -4264,6 +4347,10 @@ void confirmStorageAction() {
 }
 
 void uploadSelectedStorageFile() {
+    if (advNodeWritesPending() || (!wardriveStarted && sdReady && !recoverNodeWrites("/sd/wardrive"))) {
+        setStorageNotice("CHECK WRITES / RETRY");
+        return;
+    }
     loadStorageFileList();
     if (storageIndexRunning || storageIndexStartPending || storageListDirty) {
         setStorageNotice("INDEXING");
@@ -4392,11 +4479,12 @@ void deleteSelectedStorageFile() {
         return;
     }
 
-    String markerPath = wdgMarkerPath(item.path);
-    if (SD.exists(markerPath)) {
-        SD.remove(markerPath);
-    }
     bool ok = SD.remove(item.path);
+    if (ok) {
+        wdg::ReceiptPaths markers(item.path.c_str());
+        if (markers.kind && SD.exists(markers.current)) SD.remove(markers.current);
+        // A pre-0.49 marker may also belong to a same-stem sibling.
+    }
     cachedLogStatsValid = false;
     storageActionMode = false;
     uploadState = ok ? UPLOAD_DONE : UPLOAD_ERROR;
@@ -5145,6 +5233,9 @@ WdgResult postMeshBatch(const String &records, uint8_t recordCount, const String
 }
 
 WdgResult uploadMeshToWdg(const String &meshPath, const String &apiKey) {
+    wdg::FileId before;
+    auto state = beginWdgFile(meshPath, before);
+    if (state != WdgResult::Pending) return state;
     File file = SD.open(meshPath, FILE_READ);
     if (!file)
         return WdgResult::CheckSD;
@@ -5184,7 +5275,7 @@ WdgResult uploadMeshToWdg(const String &meshPath, const String &apiKey) {
         if (batchCount >= WDG_MESH_BATCH_RECORDS) {
             if (!sendBatch()) {
                 file.close();
-                return summary.result;
+                return finishWdgFile(meshPath, before, summary.result, summary.status);
             }
             records.remove(0);
             batchCount = 0;
@@ -5198,14 +5289,17 @@ WdgResult uploadMeshToWdg(const String &meshPath, const String &apiKey) {
     if (!complete)
         return WdgResult::CheckSD;
     if (batchCount && !sendBatch())
-        return summary.result;
+        return finishWdgFile(meshPath, before, summary.result, summary.status);
     Serial.printf("WDG mesh eligible=%lu skipped=%lu batches=%lu\n",
                   static_cast<unsigned long>(eligible), static_cast<unsigned long>(skipped),
                   static_cast<unsigned long>(summary.batches));
-    return finishWdgFile(meshPath, summary.result, summary.status);
+    return finishWdgFile(meshPath, before, summary.result, summary.status);
 }
 
 WdgResult uploadCsvToWdg(const String &csvPath, const String &apiKey) {
+    wdg::FileId before;
+    auto state = beginWdgFile(csvPath, before);
+    if (state != WdgResult::Pending) return state;
     for (uint8_t attempt = 1; attempt <= WDG_UPLOAD_MAX_ATTEMPTS && !uploadCancelRequested;
          ++attempt) {
         File file = SD.open(csvPath, FILE_READ);
@@ -5216,6 +5310,10 @@ WdgResult uploadCsvToWdg(const String &csvPath, const String &apiKey) {
         }
 
         uint32_t fileSize = file.size();
+        if (fileSize != before.size) {
+            file.close();
+            return WdgResult::Changed;
+        }
         if (fileSize <= WIGLE_HEADER_ONLY_BYTES) {
             file.close();
             Serial.printf("WDG upload ignored header-only path=%s bytes=%lu\n", csvPath.c_str(),
@@ -5302,8 +5400,8 @@ WdgResult uploadCsvToWdg(const String &csvPath, const String &apiKey) {
             refreshUi(true);
         }
         auto reply = finishWdgRequest(client, sent);
-        if (wdg::delivered(reply.result))
-            return finishWdgFile(csvPath, reply.result, reply.status);
+        if (wdg::delivered(reply.result) || reply.result == WdgResult::Queued)
+            return finishWdgFile(csvPath, before, reply.result, reply.status);
         if (!retryWdgRequest(reply, attempt))
             return reply.result;
     }
@@ -5365,9 +5463,9 @@ void uploadPendingWdgFiles() {
     UploadQueueStats queueStats;
     size_t pendingCount = collectPendingWdgFiles(queueStats, AUTO_DELETE_UPLOADED_CSV);
     uploadDeleteCount += queueStats.cleaned;
-    uploadDeleteFailCount += queueStats.cleanupFailed + queueStats.emptyCleanupFailed;
+    uploadDeleteFailCount += queueStats.cleanupFailed;
     Serial.printf("WDG upload plan csv=%lu mesh=%lu pending=%lu uploaded=%lu cleaned=%lu "
-                  "cleanup_failed=%lu empty=%lu empty_cleaned=%lu empty_failed=%lu overflow=%lu "
+                  "cleanup_failed=%lu empty=%lu review=%lu overflow=%lu "
                   "cleanup_overflow=%lu check=%lu local_skips=%lu\n",
                   static_cast<unsigned long>(queueStats.csvFiles),
                   static_cast<unsigned long>(queueStats.meshFiles),
@@ -5376,8 +5474,7 @@ void uploadPendingWdgFiles() {
                   static_cast<unsigned long>(queueStats.cleaned),
                   static_cast<unsigned long>(queueStats.cleanupFailed),
                   static_cast<unsigned long>(queueStats.headerOnly),
-                  static_cast<unsigned long>(queueStats.emptyCleaned),
-                  static_cast<unsigned long>(queueStats.emptyCleanupFailed),
+                  static_cast<unsigned long>(queueStats.review),
                   static_cast<unsigned long>(queueStats.overflow),
                   static_cast<unsigned long>(queueStats.cleanupOverflow),
                   static_cast<unsigned long>(queueStats.check),
@@ -5398,6 +5495,7 @@ void uploadPendingWdgFiles() {
     if (pendingCount == 0) {
         uploadState = queueStats.check ? UPLOAD_ERROR : UPLOAD_DONE;
         uploadStatusText = queueStats.check ? "CHECK SD"
+                         : queueStats.review ? "REVIEW FILES"
                          : uploadDeleteFailCount ? "KEPT"
                          : queueStats.cleanupOverflow ? "MORE" : "NOTHING NEW";
         setStorageNotice(uploadStatusText);
@@ -5455,6 +5553,8 @@ void uploadPendingWdgFiles() {
         uploadStatusText = "CHECK SD";
     else if (uploadTotals.failed)
         uploadStatusText = "SOME FAILED";
+    else if (queueStats.review)
+        uploadStatusText = "REVIEW FILES";
     else if (uploadDeleteFailCount)
         uploadStatusText = "DELETE FAILED";
     else
@@ -5642,8 +5742,11 @@ void runSdSelfTest() {
         Serial.printf("mkdir_wardrive=%s\n", madeDir ? "ok" : "fail");
     }
 
-    if (SD.exists(SD_TEST_PATH))
+    if (SD.exists(SD_TEST_PATH)) {
+        uploadMode = false;
+        Serial.println("SD self-test cancelled, test path occupied");
         return;
+    }
 
     char payload[1536];
     for (size_t i = 0; i < sizeof(payload) - 1; ++i) {
@@ -5922,6 +6025,10 @@ void maintenanceCommand(const String &command) {
         toggleNodeMode();
     else if (command == "NODE_OTA")
         startNodeUpdate();
+    else if (command == "CHECK") {
+        checkDrive(true);
+        return;
+    }
     else if (command == "HW") {
         constexpr uint32_t caps = MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT;
         updateBattery();
@@ -5929,7 +6036,7 @@ void maintenanceCommand(const String &command) {
             "ADV_HW reset=%d battery_mv=%u heap=%u largest=%u minimum=%u "
             "canvas=%u frames=%u skipped=%u rows=%u present_max_us=%u "
             "sd_hz=%u flushes=%u flush_max_us=%u keypad=%u polls=%u "
-            "errors=%u overflows=%u recoveries=%u\n",
+            "errors=%u overflows=%u recoveries=%u writer=%u inbox=%u\n",
             (int)esp_reset_reason(), batteryMillivolts, (unsigned)heap_caps_get_free_size(caps),
             (unsigned)heap_caps_get_largest_free_block(caps),
             (unsigned)heap_caps_get_minimum_free_size(caps), uiCanvas != nullptr,
@@ -5937,7 +6044,8 @@ void maintenanceCommand(const String &command) {
             (unsigned)hardwareStats.rows, (unsigned)hardwareStats.maxPresentUs,
             (unsigned)(sdReady ? sdInitFrequencyHz : 0), (unsigned)hardwareStats.flushes,
             (unsigned)hardwareStats.maxFlushUs, keypad.ready, (unsigned)keypad.polls,
-            (unsigned)keypad.faults, (unsigned)keypad.overflows, (unsigned)keypad.recoveries);
+            (unsigned)keypad.faults, (unsigned)keypad.overflows, (unsigned)keypad.recoveries,
+            advNodesStatus().writerReady, advNodesStatus().inboxReady);
         return; // A measurement should not trigger a forced screen refresh.
     }
     else if (command == "STATUS") {
@@ -6056,8 +6164,6 @@ void setup() {
     Serial.printf("ADV battery=%u%% voltage_mv=%u\n",
                   ui_battery_percent(batteryMillivolts, BATTERY_EMPTY_MV, BATTERY_FULL_MV),
                   batteryMillivolts);
-    snprintf(SD_TEST_PATH, sizeof(SD_TEST_PATH), "/wardrive/T%07lX.TMP",
-             (unsigned long)(esp_random() & 0x0fffffff));
     initButtons();
     initSpeaker();
     initImu();

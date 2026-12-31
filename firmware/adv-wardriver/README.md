@@ -5,9 +5,10 @@ The original native-IDF master and prior artifacts remain as a fallback.
 
 ## Operation
 
-Boots stopped in solo AP mode. START works before GNSS lock so MeshCore can begin
-immediately; AP/BLE/node rows are ignored until a fresh position is available.
-Capture never starts automatically; select START on the dashboard and press Enter.
+The ADV boots stopped. Press **T** on the dashboard to check the SD card,
+journal and node storage, or send `!CHECK` over USB. **R** repeats the test
+and starts on success. R works before GNSS lock. Position-dependent rows
+still require a fresh fix. See the [0.49 field guide](../../docs/adv-049.md).
 Passive Wi-Fi channels 1–11; M switches to passive
 BLE. AP and BLE capture are exclusive. CSVs are WiGLE 1.6 with 14 columns, under
 /wardrive; records deduplicate per file, rolling at 6,144 rows. Accuracy is blank
@@ -52,8 +53,8 @@ Enter to compose, use the normal keyboard and Shift, Enter to queue the message,
 Backspace to edit, or backtick to cancel. Mesh radio receive/transmit follows the
 wardrive Start/Stop state; start a scan before sending. Incoming Public messages
 play a short speaker beep; outgoing messages do not.
-On the dashboard, Left/Right selects Start/Stop, AP/BT, or Nodes and Enter/OK
-activates it. P/Space, M, and C remain shortcuts; S stops and R runs/remounts.
+On the dashboard use T to check, R to start, S to stop and P or Space to
+toggle. M and C remain mode shortcuts.
 The dashboard top bar shows a smoothed battery estimate from the ADV's GPIO10
 ADC and 2:1 divider. Empty/full calibration defaults are 3.30/4.10 V in config.h.
 Files: ; or , previous, . or / next; U upload or D delete, then Enter confirms;
@@ -124,17 +125,20 @@ oversized replies (over 8 KiB) do not mark files as sent. Check your
 | --- | --- |
 | SENT | The service acknowledged the file. For MCL, at least one batch was new and the others were acknowledged or already known. |
 | DUP | The service reported a duplicate file or all its batches were duplicates. |
-| SKIP | No eligible MCL records were found. No upload was made. Old local 204 markers also display this way. |
-| QUEUED | Processing is deferred. Check WDG before starting another pass. |
+| SKIP | No eligible MCL records were found. No upload was made. |
+| QUEUED | Processing is deferred. The hold survives a restart. Check WDG before retrying. |
+| LEGACY / CHANGED | Old receipt or different local contents. Check the original and WDG history. |
+| UNCHECKED | Verification deferred while recording. Pause and reopen Files. |
+| REVIEW FILES | At least one file has been held for review. |
 | SERVER BUSY | The service asked the client to slow down. The pass stopped. Wait before trying again. |
 | CHECK SD | A path or receipt could not be safely processed. Keep the original and compare the file with your WDG history before changing any marker. |
 | FAILED | The file did not get a confirmed result. Check the device status and WDG history before retrying. |
 
-New `.WDG` receipts are read back after writing. An explicit local skip
-prevents reprocessing a finished log, but never triggers automatic deletion.
-A failed or queued reply creates no new completion receipt. Existing 0.46
-markers cannot prove what the server actually processed. A partially completed
-MCL may include previously acknowledged batches when you try again.
+The ADV reads new `.CSV.WDG` and `.MCL.WDG` markers back and verifies the
+source SHA-256 before trusting a receipt. Older markers, changed files
+and queued jobs are held out of automatic retries. A local skip cannot
+authorize cleanup. An interrupted MCL can include previously acknowledged
+batches. See [receipt recovery](../../docs/adv-049.md#upgrading-an-sd-card).
 
 The HTTPS client verifies the hostname and trust chain using an embedded
 128-root bundle generated from this Mac's public CA store. It needs network

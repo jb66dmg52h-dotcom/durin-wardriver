@@ -4,7 +4,7 @@ extern "C" {
 #include "observations.h"
 }
 struct AdvNodesStatus {
-    bool enabled, ready;
+    bool enabled, ready, writerReady, inboxReady;
     uint8_t configured, online;
     uint32_t batches, duplicates, rejected, dropped, saved, skipped;
 };
@@ -23,6 +23,7 @@ struct AdvNodeUpdateStatus {
     uint32_t sent, size;
 };
 void advNodesInit();
+bool advNodesCheckStorage();
 bool advNodesRestoreConfigBase64(const char *encoded);
 bool advNodesRestoreAuxBase64(const char *encoded);
 bool advNodesSet(bool enabled);

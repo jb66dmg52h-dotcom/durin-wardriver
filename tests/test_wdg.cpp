@@ -1,4 +1,5 @@
 #include "wdg_http.h"
+#include "wdg_receipt.h"
 
 #include <cassert>
 #include <map>
@@ -13,20 +14,29 @@ struct Card {
     struct File {
         Card &card;
         std::string &text;
-        operator bool() const { return !card.openFail; }
+        bool present;
+        size_t pos = 0;
+        operator bool() const { return present && !card.openFail; }
         size_t size() const { return text.size(); }
         size_t write(const uint8_t *p, size_t n) {
             text.assign(reinterpret_cast<const char *>(p), n - card.shortWrite);
             return text.size();
         }
         size_t read(uint8_t *p, size_t n) {
-            memcpy(p, text.data(), n - card.shortRead);
-            return n - card.shortRead;
+            if (n > text.size() - pos) return 0;
+            n -= card.shortRead && n;
+            memcpy(p, text.data() + pos, n);
+            pos += n;
+            return n;
         }
         void close() {}
     };
     bool exists(const char *path) { return data.count(path); }
-    File open(const char *path, const char *) { return {*this, data[path]}; }
+    File open(const char *path, const char *mode) {
+        static std::string absent;
+        if (!exists(path) && *mode == 'r') return {*this, absent, false};
+        return {*this, data[path], true};
+    }
 };
 
 static void queueTest() {
@@ -49,46 +59,111 @@ static void queueTest() {
     QueueStats stats;
     stats.consider(queue, std::string(48, 'x').c_str(), 500, Result::Pending);
     stats.consider(queue, "torn.CSV", 500, Result::CheckSD);
+    for (auto state : {Result::Legacy, Result::Changed, Result::Queued, Result::Unchecked}) {
+        stats.consider(queue, "held.CSV", 501, state);
+        assert(!delivered(state));
+    }
+    assert(!stats.uploaded && stats.review == 4);
     assert(stats.check == 2 && !stats.pending);
 }
 
 static void receipts() {
     Card sd;
-    const char *file = "synthetic.WDG";
-    assert(readReceipt(sd, file) == Result::Pending);
-    for (auto r : {Result::Failed, Result::Queued, Result::Throttled}) {
-        assert(saveReceipt(sd, file, r, 200) == r);
-        assert(!sd.exists(file));
+    const char *file = "same.CSV", *marker = "same.CSV.WDG", *mesh = "same.MCL";
+    sd.data[file] = std::string(17007, 'a');
+    sd.data[mesh] = sd.data[file];
+    int yields = 0;
+    auto service = [&]() { ++yields; return true; };
+    auto read = [&]() { return readReceipt(sd, file, service); };
+    assert(read() == Result::Pending);
+    FileId before;
+    assert(identify(sd, file, before, service) && yields == 2 && before.size == 17007);
+    assert(!identify(sd, file, before, []() { return false; }));
+    auto save = [&](Result r, int code) { return saveReceipt(sd, file, before, r, code, service); };
+    for (auto r : {Result::Failed, Result::Throttled}) {
+        assert(save(r, 200) == r && !sd.exists(marker));
     }
+    assert(save(Result::Sent, 202) == Result::CheckSD);
+    assert(save(Result::Sent, 204) == Result::CheckSD);
+    assert(save(Result::Skipped, 0) == Result::CheckSD);
+    assert(save(Result::Duplicate, 200) == Result::CheckSD);
+    assert(!sd.exists(marker));
+
+    assert(save(Result::Sent, 200) == Result::Sent && read() == Result::Sent);
+    assert(readReceipt(sd, file, service, false) == Result::Unchecked);
+    const std::string good = sd.data[marker];
+    assert(save(Result::Duplicate, 409) == Result::CheckSD && sd.data[marker] == good);
+    assert(readReceipt(sd, mesh, service) == Result::Pending);
+    sd.data["same.MCL.WDG"] = good;
+    assert(readReceipt(sd, mesh, service) == Result::CheckSD);
+    sd.data.erase("same.MCL.WDG");
     MeshSummary m;
-    assert(saveReceipt(sd, file, m.result, m.status) == Result::Skipped);
-    assert(sd.data[file] == "skipped=no_eligible\n");
-    sd.data[file] = "uploaded_http=204\n";
-    assert(readReceipt(sd, file) == Result::Skipped);
+    assert(saveReceipt(sd, mesh, before, m.result, m.status, service) == Result::Skipped);
+    assert(readReceipt(sd, mesh, service) == Result::Skipped && read() == Result::Sent);
+    sd.data[mesh].push_back('b');
+    assert(readReceipt(sd, mesh, service) == Result::Changed);
     m.record(Result::Duplicate, 409);
-    assert(saveReceipt(sd, file, m.result, m.status) == Result::Duplicate);
     m.record(Result::Sent, 200);
     m.record(Result::Duplicate, 409);
     assert(m.result == Result::Sent && m.status == 200 && m.batches == 3);
-    assert(saveReceipt(sd, file, m.result, m.status) == Result::Sent);
-    assert(sd.data[file] == "uploaded_http=200\n");
     m.record(Result::Failed, 500);
     assert(!delivered(m.result));
 
-    for (const char *bad : {"", "uploaded_http=20", "uploaded_http=200", "uploaded_http=500\n",
-                            "uploaded_http=200\nextra", "not a receipt"}) {
-        sd.data[file] = bad;
-        assert(readReceipt(sd, file) == Result::CheckSD);
+    sd.data[file][12345] = 'b'; // Same name, length and leading 8 KiB.
+    assert(read() == Result::Changed);
+    sd.data[file][12345] = 'a';
+    sd.data[file].resize(500);
+    assert(read() == Result::Changed);
+    sd.data.erase(file);
+    assert(read() == Result::CheckSD);
+    sd.data[file] = std::string(17007, 'a');
+    assert(read() == Result::Sent);
+    for (size_t n = 0; n < good.size(); ++n) {
+        sd.data[marker] = good.substr(0, n);
+        assert(read() == Result::CheckSD);
+        sd.data[marker] = good;
+        sd.data[marker][n] ^= 1;
+        assert(read() == Result::CheckSD);
     }
+    sd.data[marker] = good + "extra";
+    assert(read() == Result::CheckSD);
+    sd.data.erase(marker);
+    sd.data[file][12345] = 'b'; // Changed between opening and receipt write.
+    assert(save(Result::Sent, 200) == Result::Changed && read() == Result::Changed);
+    sd.data[file][12345] = 'a';
+    sd.data.erase(marker);
+    assert(save(Result::Queued, 202) == Result::Queued && read() == Result::Queued);
+    sd.data.erase(marker);
+    assert(save(Result::Duplicate, 409) == Result::Duplicate && read() == Result::Duplicate);
+    sd.data.erase(marker);
+    for (auto old : {"uploaded_http=200\n", "uploaded_http=409\n", "uploaded_http=204\n",
+                     "skipped=no_eligible\n"}) {
+        sd.data["same.WDG"] = old;
+        assert(read() == Result::Legacy && !delivered(read()));
+        assert(save(Result::Sent, 200) == Result::CheckSD);
+    }
+    sd.data["same.WDG"] = "uploaded_http=202\n";
+    assert(read() == Result::Queued);
+    for (auto bad : {"", "uploaded_http=20", "uploaded_http=200", "uploaded_http=500\n",
+                     "uploaded_http=200\nextra", "not a receipt"}) {
+        sd.data["same.WDG"] = bad;
+        assert(read() == Result::CheckSD);
+    }
+    sd.data.erase("same.WDG");
     sd.shortWrite = true;
-    assert(saveReceipt(sd, file, Result::Sent, 200) == Result::CheckSD);
-    assert(readReceipt(sd, file) == Result::CheckSD);
+    assert(save(Result::Sent, 200) == Result::CheckSD && read() == Result::CheckSD);
+    sd.data.erase(marker);
     sd.shortWrite = false;
     sd.shortRead = true;
-    assert(saveReceipt(sd, file, Result::Sent, 200) == Result::CheckSD);
+    assert(save(Result::Sent, 200) == Result::CheckSD && read() == Result::CheckSD);
+    assert(!identify(sd, file, before, service));
     sd.shortRead = false;
     sd.openFail = true;
-    assert(saveReceipt(sd, file, Result::Sent, 200) == Result::CheckSD);
+    assert(read() == Result::CheckSD);
+    sd.data.erase(marker);
+    assert(save(Result::Sent, 200) == Result::CheckSD);
+    assert(!ReceiptPaths(std::string(60, 'x').append(".CSV").c_str()).kind);
+    puts("Receipts PASS: full file, changed bytes, names, every truncation, holds and I/O faults");
 
     Totals t;
     for (auto r : {Result::Sent, Result::Skipped, Result::Duplicate, Result::Failed, Result::Queued})
@@ -116,6 +191,14 @@ static void responses() {
     }
     assert(read(ok + "\r\n" + json).result == Result::Sent);
     assert(read(ok + "Content-Length: 11\r\n\r\n" + json).result == Result::Sent);
+    assert(read(ok + "Content-Length: 11 \t\r\n\r\n" + json).result == Result::Sent);
+    assert(read(ok + "Transfer-Encoding: chunked \t\r\n\r\nb\r\n" + json +
+                "\r\n0\r\n\r\n").result == Result::Sent);
+    assert(read(ok + "Retry-After: 12 \t\r\n\r\n" + json).retryAfter == 12);
+    for (auto len : {"+11", "11xyz", "", "   ", "11 1"})
+        assert(read(ok + "Content-Length: " + len + "\r\n\r\n" + json).result == Result::Failed);
+    assert(read(ok + "Content-Length: 11 \r\nTransfer-Encoding: chunked\r\n\r\n" +
+                json).result == Result::Failed);
     assert(read(ok + "Content-Length: 12\r\n\r\n" + json).result == Result::Failed);
     assert(read(ok + "Content-Length: 9000\r\n\r\n" + json).result == Result::Failed);
     assert(read(ok + "\r\n" + json, -2).result == Result::Failed);

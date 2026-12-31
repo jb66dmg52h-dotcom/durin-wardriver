@@ -1,6 +1,7 @@
 # Cardputer ADV and XIAO C5 performance
 
-These results cover ADV 0.48 and C5 0.4.1. The display and keypad numbers
+The measurements below were made for ADV 0.48 and C5 0.4.1.
+[ADV 0.49](adv-049.md) adds a pre-drive check and two USB status flags. The display and keypad numbers
 come from deterministic host tests. Measure current draw, real SPI latency,
 OTA reliability and temperature on the assembled cluster before drawing
 conclusions about battery runtime or field performance.
@@ -78,6 +79,7 @@ serial output can contain private information.
 | `frames`, `skipped`, `rows`, `present_max_us` | Buffered UI refreshes, ones with no transfer, rows sent and peak comparison plus transfer time. Pixel bytes equal the row delta × 480. Boot, screen blanking and direct drawing are excluded. |
 | `sd_hz`, `flushes`, `flush_max_us` | Selected SD mount clock, scheduled or forced log flushes and peak flush call duration. This does not measure every filesystem operation or guarantee power-loss durability. |
 | `keypad`, `polls`, `errors`, `overflows`, `recoveries` | Ready state, serviced polls, runtime I/O errors, FIFO overflows and successful reinitializations. |
+| `writer`, `inbox` | ADV 0.49 node writer task and receive queue initialization. Use `!CHECK` while stopped to test storage. |
 
 ## Bench priorities
 

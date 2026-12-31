@@ -18,6 +18,10 @@ Reinstalling the C5 USB package resets the active slot to the factory image.
 The downloads contain no pairing keys. See the [provisioning guide](build-and-provision.md)
 for initial setup.
 
+**Upgrading to ADV 0.49** requires only the ADV package for an existing
+0.4.1 cluster. Leave the C5s and pairing alone. Use the
+[pre-drive and receipt guide](adv-049.md) before the next trip.
+
 ## Install over USB
 
 1. Compare the ZIP's SHA-256 with the matching line in `SHA256SUMS.txt` on

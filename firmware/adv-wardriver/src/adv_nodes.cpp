@@ -247,8 +247,13 @@ void serviceUpdate() {
     }
 }
 }
+bool advNodesCheckStorage() {
+    status.writerReady = nodeWriterStart();
+    if (!queue) queue = xQueueCreate(12, sizeof(Packet));
+    status.inboxReady = queue != nullptr;
+    return status.writerReady && status.inboxReady;
+}
 void advNodesInit() {
-    nodeWriterStart();
     bool loaded = config_load(&config);
     if (loaded) {
         auxReady = loadAux();
@@ -258,7 +263,9 @@ void advNodesInit() {
     Serial.printf("Node pairing NVS=%s configured=%u aux5=%s\n",
                   loaded ? "ready" : "missing", status.configured,
                   auxReady ? "ready" : "missing");
-    queue = xQueueCreate(12, sizeof(Packet));
+    if (!advNodesCheckStorage())
+        Serial.printf("Node storage unavailable writer=%u inbox=%u\n",
+                      status.writerReady, status.inboxReady);
     boot = persistentBootId();
 }
 bool advNodesRestoreConfigBase64(const char *encoded) {

@@ -101,6 +101,12 @@ Reply readReply(Next next) {
             return reply;
         if (!line[0])
             break;
+        // HTTP field values exclude trailing optional space and tab (RFC 9112 §5).
+        // Trim only after testing for an empty header terminator.
+        size_t endOfValue = strlen(line);
+        while (endOfValue && (line[endOfValue - 1] == ' ' || line[endOfValue - 1] == '\t'))
+            line[--endOfValue] = 0;
+        if (!endOfValue || line[0] == ' ' || line[0] == '\t') return reply;
         if (!strncasecmp(line, "Transfer-Encoding:", 18)) {
             const char *value = line + 18;
             if (chunked || strcasecmp(value + strspn(value, " \t"), "chunked"))
@@ -108,8 +114,10 @@ Reply readReply(Next next) {
             chunked = true;
         } else if (!strncasecmp(line, "Content-Length:", 15)) {
             char *end = nullptr;
-            unsigned long n = strtoul(line + 15, &end, 10);
-            if (hasLength || end == line + 15 || *end || n > limit)
+            const char *digits = line + 15 + strspn(line + 15, " \t");
+            if (!*digits || digits[strspn(digits, "0123456789")]) return reply;
+            unsigned long n = strtoul(digits, &end, 10);
+            if (hasLength || *end || n > limit)
                 return reply;
             hasLength = true;
             length = n;

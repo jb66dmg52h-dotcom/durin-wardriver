@@ -4,11 +4,19 @@ Public source for the Durin standalone-first passive wardriver: Cardputer ADV
 master, ESP32-C5 nodes, GNSS, SD logging, Wi-Fi/BLE capture, ESP-NOW clustering,
 and receive-only MeshCore support.
 
+## ADV 0.49
+
+While stopped, press **T** on the dashboard to check storage before a
+drive. Every start repeats the test. Use **!CHECK** over USB for the
+same check. New WDG receipts identify the exact file contents. Leave
+older markers on the SD card for review. See the [0.49 field guide](docs/adv-049.md)
+for the result labels, upgrade behavior and recovery steps.
+
 ## Flash without compiling
 
 For a paired cluster that already uses OTA, take **durin-cardputer-adv.zip**
 from [GitHub Releases](https://github.com/jb66dmg52h-dotcom/durin-wardriver/releases).
-Install the ADV, then use **Nodes → U**. Keep all boards powered until the
+Install the ADV. To update the C5s, use **Nodes → U**. Keep boards powered until the
 ADV confirms each running C5 build. See the [OTA guide](docs/node-ota.md).
 
 Use **durin-xiao-esp32c5.zip** for a new node or deliberate USB recovery.
