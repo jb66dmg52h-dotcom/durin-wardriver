@@ -97,9 +97,45 @@ firmware. Send newline-terminated `!SET_SSID=...`, `!SET_PASSWORD=...`, and
 length, never the value. The files are written through a verified temporary
 file before replacement.
 
-The Uploads page has an UPLOAD ALL button; Enter or U sends every pending CSV and
-MCL file to the appropriate WDG endpoint in one connection session. Capture stays
-stopped afterward until START is pressed.
+### Reading WDG file results
+
+On **Uploads**, Enter or U processes up to 96 pending files per pass. Retained
+files with receipts do not use these slots. **MORE** means another pass is
+needed. Capture stays stopped until you press START again.
+
+The screen counts **files**. To check actual points or row-level decisions,
+look at your WDGWars profile. [WDGWars](https://wdgwars.pl/press) may merge
+samples or process a submission later. A local node acknowledgement, the WDG
+advert counter and a successful TLS link test cannot confirm credit.
+
+When WDG returns numeric `imported` or `captured` fields, the Uploads screen
+sums only the values reported by successful replies in this pass. A dash
+means no count was supplied for that field. These figures may be partial.
+They are separate from points, and they can include a successful batch
+even if a later batch or the local receipt write fails.
+
+The client recognizes a complete JSON object with a top-level `ok: true` or
+`success: true` as a positive reply. A duplicate requires an explicit
+`duplicate_upload` code or flag with HTTP 409. Unknown, incomplete or
+oversized replies (over 8 KiB) do not mark files as sent. Check your
+[upload history](https://wdgwars.pl/changelog) before resubmitting.
+
+| Result | Meaning |
+| --- | --- |
+| SENT | The service acknowledged the file. For MCL, at least one batch was new and the others were acknowledged or already known. |
+| DUP | The service reported a duplicate file or all its batches were duplicates. |
+| SKIP | No eligible MCL records were found. No upload was made. Old local 204 markers also display this way. |
+| QUEUED | Processing is deferred. Check WDG before starting another pass. |
+| SERVER BUSY | The service asked the client to slow down. The pass stopped. Wait before trying again. |
+| CHECK SD | A path or receipt could not be safely processed. Keep the original and compare the file with your WDG history before changing any marker. |
+| FAILED | The file did not get a confirmed result. Check the device status and WDG history before retrying. |
+
+New `.WDG` receipts are read back after writing. An explicit local skip
+prevents reprocessing a finished log, but never triggers automatic deletion.
+A failed or queued reply creates no new completion receipt. Existing 0.46
+markers cannot prove what the server actually processed. A partially completed
+MCL may include previously acknowledged batches when you try again.
+
 The HTTPS client verifies the hostname and trust chain using an embedded
 128-root bundle generated from this Mac's public CA store. It needs network
 time for certificate validity checks. There is no insecure TLS fallback.
@@ -107,7 +143,13 @@ No live upload was authorized as part of the flash test.
 
 ## Build / flash safety
 
-Build with PlatformIO from this folder: pio run.
+The public snapshot needs additional inputs before a board build can be verified.
+Both PlatformIO projects reference a local `partitions.csv`. The ADV project
+also embeds `node-c5.bin`. These three inputs are absent from the initial public
+commit. Confirm the partition layouts and matching node artifact with the
+maintainer. Do not guess flash offsets or commit local binaries.
+
+With those inputs available, run `pio run` in this folder.
 Pinned platform 55.03.39, Arduino 3.3.9, GFX 1.6.7, TinyGPSPlus 1.1.0,
 NeoPixel 1.12.3, RadioLib 7.7.1, and MeshCore commit `81dbae5`.
 ESP32-S3, 8 MB flash, no PSRAM requirement. The MeshCore Bluetooth companion
@@ -140,9 +182,14 @@ bash tests/run-ui.sh from the repository root. Protocol tests cover HMAC
 tampering, replay, challenge/session changes and lossy receipt simulations.
 The observation codec and malformed-beacon parser have 100,000 fuzz cases.
 
+The WDG host tests use C++17, pkg-config and the cJSON development package.
+Run `bash tests/run-wdg.sh` from the root. The board uses the SDK copy of
+cJSON. Run `python3 tests/test_private_files.py` to check the SD ignore rules.
+Neither check needs a board, a live account or any collected observations.
+
 The handoff uses compact 32-bit address hashes for deduplication, so rare hash
 collisions may suppress records. Storage browser shows at most 64 files and the
-upload queue 96 per pass. Capture is best effort, not a lossless survey.
+upload queue 96 pending files per pass. Capture is best effort, not a lossless survey.
 MeshCore advert signatures are retained in the raw MCL packet but not yet
 cryptographically verified on-device. Physical screen/keyboard interaction,
 LoRa reception, multi-node RF behavior and live HTTPS upload require bench

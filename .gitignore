@@ -7,8 +7,21 @@ artifacts/
 *.factory.bin
 *.zip
 *.nvs
-*.csv
 *.log
 .DS_Store
 __pycache__/
-*.bin
+
+# Local SD provisioning, backup, temporary copies and device logs.
+[Ww][Ii][Ff][Ii]_[Ss][Ss][Ii][Dd].[Tt][Xx][Tt]*
+[Ww][Ii][Ff][Ii]_[Pp][Aa][Ss][Ss][Ww][Oo][Rr][Dd].[Tt][Xx][Tt]*
+[Ww][Dd][Gg]_[Aa][Pp][Ii]_[Kk][Ee][Yy].[Tt][Xx][Tt]*
+[Aa][Dd][Vv]_[Cc][Ff][Gg].[Tt][Xx][Tt]*
+*.[Mm][Cc][Ll]
+*.[Ww][Dd][Gg]
+*.[Aa][Cc][Kk]
+[Dd][Uu][Rr][Ii][Nn].[Ww][Aa][Ll]
+*.[Cc][Ss][Vv]
+
+# Source manifests only. Never allow raw CSV logs elsewhere.
+!/firmware/adv-wardriver/partitions.csv
+!/firmware/node-c5/partitions.csv
