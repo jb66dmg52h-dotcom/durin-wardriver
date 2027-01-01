@@ -81,6 +81,32 @@ serial output can contain private information.
 | `keypad`, `polls`, `errors`, `overflows`, `recoveries` | Ready state, serviced polls, runtime I/O errors, FIFO overflows and successful reinitializations. |
 | `writer`, `inbox` | ADV 0.49 node writer task and receive queue initialization. Use `!CHECK` while stopped to test storage. |
 
+## ADV 0.54 USB snapshot check
+
+Use the [USB report guide](adv-054.md) and a terminal at 115200 baud.
+These checks require no live service or deliberate power loss.
+
+1. While stopped and idle, send `!REPORT` twice with a short interval.
+   End each command with a newline. Check that each block has matching
+   opening and closing lines, a common boot marker and an increasing
+   sequence. Compare the two blocks in **CLUSTER-HEALTH.html**. With
+   unchanged version and reset code and no falling counters, expect
+   automatic ADV counter differences.
+2. During the existing missing-card check, repeat `!REPORT` while stopped.
+   Expect a complete block even with no card. Check that the command
+   leaves the screen alone and starts no inventory, storage test or upload.
+   Use `!CHECK` separately for the storage result.
+3. During the normal restart trial below, use `!REPORT` on the same trip
+   before and after reboot. Choose **Compare**, then **Restart check**.
+   Expect matching **COMPLETE** totals, clear storage flags and no ADV
+   counter differences across boots for cumulative values. Agreement
+   alone cannot establish a restart.
+4. If you see `ADV_REPORT error=...`, record the reason separately and
+   retry while stopped and idle. Keep only complete blocks in the form.
+
+Run `bash tests/run-hardware.sh` and `node tests/test_usb_report.mjs`
+for the offline checks. Record actual board results separately.
+
 ## ADV 0.53 offline comparison check
 
 Extract **CLUSTER-HEALTH.html** and open it locally. The

@@ -5,7 +5,7 @@
 constexpr const char *PROJECT_NAME = "DURIN";
 constexpr const char *PROJECT_TAGLINE = "WiFi / BLE / MESH / GNSS";
 // Bump for every ADV firmware revision; the splash screen displays this value.
-constexpr const char *FIRMWARE_VERSION = "0.53";
+constexpr const char *FIRMWARE_VERSION = "0.54";
 
 // Cardputer ADV: separate display (FSPI) and SD (HSPI) buses.
 constexpr int PIN_LCD_MOSI = 35;

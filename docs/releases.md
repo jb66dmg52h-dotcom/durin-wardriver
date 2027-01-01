@@ -1,9 +1,12 @@
 # Installing a Durin release
 
-**Already running ADV 0.52?** To compare hardware and trip reports,
-open the [0.53 offline viewer](adv-053.md). The new
-**CLUSTER-HEALTH.html** works with your existing firmware. No ADV or C5
-update is needed. C5 stays at 0.4.2.
+**ADV 0.54** adds [one-command USB reports](adv-054.md). While stopped,
+send `!REPORT` at 115200 baud and open **CLUSTER-HEALTH.html** from the
+0.54 handoff to compare snapshots or check trip totals after a restart.
+Only the ADV needs updating for this command. C5 stays at 0.4.2.
+
+Already on ADV 0.52 or 0.53? The new viewer still accepts the
+[individual diagnostic lines](adv-053.md) without a firmware update.
 
 Open [GitHub Releases](https://github.com/jb66dmg52h-dotcom/durin-wardriver/releases)
 and expand **Assets** on the release you want. Choose the ZIP for your board.
@@ -26,7 +29,7 @@ Reinstalling the C5 USB package resets the active slot to the factory image.
 The downloads contain no pairing keys. See the [provisioning guide](build-and-provision.md)
 for initial setup.
 
-ADV 0.52 and 0.53 support [trip summaries and recovery](adv-052.md).
+ADV 0.52 and later support [trip summaries and recovery](adv-052.md).
 Open **8 Trip Stats** for the latest totals or use `!TRIP` over USB.
 The ADV still boots stopped. An interrupted summary shows only the last
 valid checkpoint. Keep the SD card and its receipts.
@@ -76,10 +79,11 @@ Before editing it, verify the extracted files against **SHA256SUMS.txt**
 from the root of the handoff, for example with `sha256sum -c SHA256SUMS.txt`.
 
 Compare the stopped summary on **8 Trip Stats** before and after a normal
-restart. Copy only the requested diagnostic lines, including `ADV_TRIP`
-if available. For the upload history check, use **H** only. No account
-or live WDG request is needed. Leave job IDs, filenames and raw replies
-out of the report.
+restart. In **REPORT.txt**, put the two full `!REPORT` blocks under
+**Before** and **After** in the hardware section. Leave the first pair of
+headings empty when using full blocks. For the upload history check,
+use **H** only. No account or live WDG request is needed. Leave job IDs,
+filenames and raw replies out of the report.
 
 For a local handoff run `python tools/prepare_handoff.py` after the three
 packaging checks below. It reads the clean, verified ZIPs from

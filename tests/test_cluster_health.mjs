@@ -125,4 +125,78 @@ assert.equal(filtered.lines.length, 7);
 assert.equal(filtered.lines[2], trip);
 assert.deepEqual(Array.from(readReport(filtered.lines.join("\n")).lines), Array.from(filtered.lines));
 assert.deepEqual(Array.from(readReport(trip.replaceAll(" ","\t")).lines), [trip]);
-console.log("Viewer passed legacy, trip, hardware, canonical output, replacement and privacy checks");
+
+// A !REPORT envelope must account for every diagnostic on this side.
+const start = "ADV_REPORT v=1 boot=1234abcd seq=1";
+const end = "ADV_END v=1 boot=1234abcd seq=1";
+const none = "ADV_NODES adv=0.54 link=0 active=0 inventory=0 paired=0 completed=0 failed=0 match=0 other=0 legacy=0";
+const frame = [start, trip, hw, head.replace(/adv=\S+/, "adv=0.54"), first, second, legacy.split("\n")[5], end];
+const block = frame.join("\n");
+assert.equal(example.report, undefined);
+const framed = readReport("notes PRIVATE\n" + frame.join("\r\n \t\r\n") + "\nPRIVATE");
+assert.equal(framed.report.boot, "1234abcd");
+assert.equal(framed.report.seq, 1);
+assert.equal(framed.trip.state, "COMPLETE");
+assert.equal(framed.group.count, 3);
+assert.equal(framed.rows.length, 3);
+assert.equal(framed.check, undefined);
+assert.deepEqual(Array.from(framed.lines), frame);
+assert.deepEqual(Array.from(readReport(framed.lines.join("\n")).lines), frame);
+assert.doesNotMatch(JSON.stringify(framed), /PRIVATE/);
+
+const emptyFrame = [start, empty, hw, none, end].join("\n");
+for (const boot of ["00000000","ffffffff"]) {
+    const max = readReport(emptyFrame.replaceAll("1234abcd",boot).replaceAll("seq=1","seq=4294967295"));
+    assert.equal(max.report.boot, boot);
+    assert.equal(max.report.seq, 4294967295);
+    assert.equal(max.rows.length, 0);
+    assert.deepEqual(Array.from(readReport(max.lines.join("\n")).lines), Array.from(max.lines));
+}
+const peers = [first, second, frame[6], frame[6].replace("id=3","id=4"),
+               frame[6].replace("id=3","id=5").replace("LEGACY","AUX")];
+for (let count = 1; count <= 5; ++count) {
+    const header = none.replace("paired=0","paired=" + count);
+    const selected = peers.slice(0,count);
+    const report = readReport([start,trip,hw,header,...selected.slice().reverse(),end].join("\n"));
+    assert.deepEqual(Array.from(report.lines), [start,trip,hw,header,...selected,end]);
+}
+for (const state of ["LIVE","FINISHING"]) reject(block.replace("COMPLETE",state));
+reject(block.replace("active=0","active=1"));
+reject(block.replace("paired=3","paired=2"));
+reject(block.replace("paired=3","paired=4"));
+reject(block.replace("id=2","id=1"));
+reject(block.replace(" duplicates=0 batch_duplicates=0",""));
+reject(block.replace(" batch_duplicates=0",""));
+reject(block.replace(hw,hw + "\nPRIVATE"));
+reject(block.replace(hw,hw + "\nADV_OTHER token=PRIVATE"));
+reject(block.replace(hw,hw + "\n" + check));
+reject(block.replace(trip + "\n" + hw,hw + "\n" + trip));
+reject(block.replace(hw + "\n" + frame[3],frame[3] + "\n" + hw));
+reject(block + "\n" + block);
+for (const extra of [check, trip, hw, none, first, start, end]) {
+    reject(extra + "\n" + block);
+    reject(block + "\n" + extra);
+}
+for (let i = 0; i < frame.length; ++i) {
+    const changed = frame.slice();
+    changed.splice(i,1);
+    reject(changed.join("\n"));
+    reject(block.replace(frame[i],frame[i] + "\n" + frame[i]));
+    reject(block.replace(frame[i],frame[i] + " token=PRIVATE"));
+}
+for (const bad of ["v=0 boot=1234abcd seq=1", "v=1 seq=1 boot=1234abcd", "v=1 boot=1234abcd",
+                   "v=1 boot=1234abcd seq=1 seq=1", "error=PRIVATE"]) {
+    reject(block.replace(start,"ADV_REPORT " + bad));
+    reject(block.replace(end,"ADV_END " + bad));
+}
+for (const boot of ["1234ABCd","1234abc","1234abcde","1234abcg","<script>"])
+    reject(block.replaceAll("1234abcd",boot));
+for (const seq of ["0","01","+1","-1","1e0","4294967296","42949672960"])
+    reject(block.replaceAll("seq=1","seq=" + seq));
+reject(block.replace(end,end.replace("seq=1","seq=2")));
+reject(block.replace(end,end.replace("1234abcd","1234abce")));
+for (const code of ["RECORDING","FINISHING","BUSY","UNAVAILABLE"]) {
+    reject("ADV_REPORT error=" + code, new RegExp(code + ".*!REPORT"));
+    reject("ADV_REPORT error=" + code + " token=PRIVATE");
+}
+console.log("Viewer passed legacy snapshots, framed reports, canonical output, replacement and privacy checks");

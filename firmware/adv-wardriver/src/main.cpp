@@ -29,6 +29,7 @@
 #include "drive_check.h"
 #include "trip_archive.h"
 #include "trip_session.h"
+#include "usb_report.h"
 #include "axon_detector.h"
 #include "config.h"
 #include "node_writer.h"
@@ -6336,48 +6337,71 @@ void printSdLogSummary() {
     Serial.println("--- END SD LOG CHECK ---");
 }
 
-void printNodeStatus() {
-    AdvNodeDetail rows[5] = {};
-    uint8_t count = advNodeDetails(rows, 5);
-    auto status = advNodesUpdateStatus();
-    USB_CONSOLE.printf("ADV_NODES adv=%s link=%u active=%u inventory=%u paired=%u completed=%u failed=%u "
-                       "match=%u other=%u legacy=%u\n",
-                       FIRMWARE_VERSION, advNodesStatus().enabled, status.active, status.inventory, count, status.completed,
-                       status.failed, status.current, status.different, status.legacy);
-    for (unsigned i = 0; i < count; ++i) {
-        const auto &d = rows[i];
-        USB_CONSOLE.printf("ADV_NODE id=%u online=%u build=%s error=%u health=%u "
-                           "send_errors=%lu drops=%lu discarded=%lu retries=%lu "
-                           "duplicates=%lu batch_duplicates=%lu",
-                           d.node, d.online, nodePanel::state(d.firmware), d.error, d.hasHealth,
-                           (unsigned long)d.sendErrors, (unsigned long)d.queueDrops,
-                           (unsigned long)d.discarded, (unsigned long)d.retries,
-                           (unsigned long)d.duplicates, (unsigned long)d.batchDuplicates);
-        if (d.hasInfo)
-            USB_CONSOLE.printf(" version=%s age_s=%lu uptime_s=%lu free=%lu minimum=%lu reset=%u",
-                               d.info.version, (unsigned long)(d.infoAgeMs / 1000),
-                               (unsigned long)d.info.uptime_s, (unsigned long)d.info.free_heap,
-                               (unsigned long)d.info.min_heap, d.info.reset_reason);
-        USB_CONSOLE.println();
+usbReport::Hardware reportHardware(const AdvNodesStatus &nodes) {
+    constexpr uint32_t caps = MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT;
+    updateBattery();
+    // Keep each heap's free, largest and minimum values from one read.
+    multi_heap_info_t memory{};
+    heap_caps_get_info(&memory, caps);
+    return {
+        uint32_t(esp_reset_reason()), batteryMillivolts, uint32_t(memory.total_free_bytes),
+        uint32_t(memory.largest_free_block), uint32_t(memory.minimum_free_bytes),
+        uiCanvas != nullptr, hardwareStats.frames,
+        hardwareStats.skipped, hardwareStats.rows, hardwareStats.maxPresentUs,
+        sdReady ? sdInitFrequencyHz : 0, hardwareStats.flushes, hardwareStats.maxFlushUs,
+        keypad.ready, keypad.polls, keypad.faults, keypad.overflows, keypad.recoveries,
+        nodes.writerReady, nodes.inboxReady
+    };
+}
+
+void printDiagnostics(const String &command) {
+    usbReport::Output out([](const uint8_t *data, size_t length) {
+        return USB_CONSOLE.write(data, length) == length;
+    });
+    if (command == "TRIP") {
+        out.trip(trips.report(tripSample(), activeScreen != SCREEN_TRIP_STATS));
+        return;
     }
+    const auto nodes = advNodesStatus();
+    if (command == "HW") {
+        out.hardware(reportHardware(nodes));
+        return;
+    }
+    const auto job = advNodesUpdateStatus();
+    if (command == "REPORT") {
+        const char *reason = usbReport::blocked(
+            wardriveStarted || trips.live(),
+            trips.finishing() || advNodeWritesPending(),
+            job.active || confirmNodeUpdate || (activeScreen == SCREEN_STORAGE && storageActionMode) ||
+            uploadRequested || uploadRunning || uploadMode);
+        if (reason) {
+            out.print("ADV_REPORT error=%s", reason);
+            return;
+        }
+    }
+    AdvNodeDetail rows[5] = {};
+    const uint8_t count = advNodeDetails(rows, 5);
+    if (command == "NODE_STATUS") {
+        out.nodes(FIRMWARE_VERSION, nodes.enabled, job, rows, count);
+        return;
+    }
+    // No checkDrive(), inventory request, UI change or SD write. Capture
+    // the selected saved trip and the existing node snapshot before printing.
+    static usbReport::Session reports{esp_random()};
+    const auto tripReport = trips.report(tripSample(), activeScreen != SCREEN_TRIP_STATS);
+    reports.snapshot(out, tripReport, reportHardware(nodes), FIRMWARE_VERSION, nodes.enabled, job, rows, count);
 }
 
 void maintenanceCommand(const String &command) {
-    if (command == "TRIP") {
-        char line[320];
-        const auto r = trips.report(tripSample(), activeScreen != SCREEN_TRIP_STATS);
-        if (triplog::formatReport(r, line, sizeof(line))) USB_CONSOLE.println(line);
+    if (command == "REPORT" || command == "TRIP" || command == "HW" || command == "NODE_STATUS") {
+        printDiagnostics(command);
         return;
     }
-    if (command == "NODE_STATUS") {
-        printNodeStatus();
-        return;
-    }
-    if (advNodesUpdateStatus().active && command != "STATUS" && command != "HW") {
+    if (advNodesUpdateStatus().active && command != "STATUS") {
         USB_CONSOLE.println("NODE_ACTION busy");
         return;
     }
-    if (confirmNodeUpdate && command != "STATUS" && command != "HW") confirmNodeUpdate = false;
+    if (confirmNodeUpdate && command != "STATUS") confirmNodeUpdate = false;
     if (command == "NODE_INFO" || command.startsWith("NODE_OTA")) {
         uint8_t id = 0;
         bool inventory = command == "NODE_INFO";
@@ -6475,25 +6499,6 @@ void maintenanceCommand(const String &command) {
     else if (command == "CHECK") {
         checkDrive(true);
         return;
-    }
-    else if (command == "HW") {
-        constexpr uint32_t caps = MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT;
-        updateBattery();
-        USB_CONSOLE.printf(
-            "ADV_HW reset=%d battery_mv=%u heap=%u largest=%u minimum=%u "
-            "canvas=%u frames=%u skipped=%u rows=%u present_max_us=%u "
-            "sd_hz=%u flushes=%u flush_max_us=%u keypad=%u polls=%u "
-            "errors=%u overflows=%u recoveries=%u writer=%u inbox=%u\n",
-            (int)esp_reset_reason(), batteryMillivolts, (unsigned)heap_caps_get_free_size(caps),
-            (unsigned)heap_caps_get_largest_free_block(caps),
-            (unsigned)heap_caps_get_minimum_free_size(caps), uiCanvas != nullptr,
-            (unsigned)hardwareStats.frames, (unsigned)hardwareStats.skipped,
-            (unsigned)hardwareStats.rows, (unsigned)hardwareStats.maxPresentUs,
-            (unsigned)(sdReady ? sdInitFrequencyHz : 0), (unsigned)hardwareStats.flushes,
-            (unsigned)hardwareStats.maxFlushUs, keypad.ready, (unsigned)keypad.polls,
-            (unsigned)keypad.faults, (unsigned)keypad.overflows, (unsigned)keypad.recoveries,
-            advNodesStatus().writerReady, advNodesStatus().inboxReady);
-        return; // A measurement should not trigger a forced screen refresh.
     }
     else if (command == "STATUS") {
         auto nodes = advNodesStatus();

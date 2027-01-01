@@ -105,6 +105,7 @@ jobs:
       - run: python3 tests/test_handoff.py
       - run: node tests/test_cluster_health.mjs
       - run: node tests/test_report_comparison.mjs
+      - run: node tests/test_usb_report.mjs tests/build/usb-report.txt
 
   publish:
     if: github.event_name == 'release' && github.event.action == 'published'

@@ -4,9 +4,9 @@ Commit @COMMIT@
 Build @BUILD@
 
 This is a pre-release for a bench check. No compilation is required.
-For the viewer alone, ADV 0.52 users can open CLUSTER-HEALTH.html
-without flashing either board. See step 6. For a firmware bench check,
-follow the steps below.
+ADV 0.52 and 0.53 users can review existing reports in CLUSTER-HEALTH.html
+without flashing either board. See step 6. The new !REPORT command needs
+ADV 0.54. For a firmware bench check, follow the steps below.
 
 Start with the ADV. The correct C5 app is already inside its firmware.
 Use a spare SD card and keep your known-good firmware and settings.
@@ -30,23 +30,29 @@ Use a spare SD card and keep your known-good firmware and settings.
     reported free space, node storage, GPS and battery. This test stays
     stopped. A GPS warning indoors and zero online peers at rest are OK.
 
-    Optional USB terminal at 115200. Send !CHECK then !HW, each followed
-    by a newline. Copy only the ADV_CHECK and ADV_HW lines into REPORT.txt.
-    A configured cluster should have writer=1 and inbox=1.
+    Optional USB terminal at 115200 baud. End each command with a newline.
+    Send !CHECK for the separate storage test. A configured cluster
+    should have writer=1 and inbox=1. Keep this result in your notes.
 
     Power down before removing the card. Start without the card. Press T
-    and then R. Expect NO SD CARD and no recording. Power down, put the
-    card back, boot and retry T. With your spare card and a controlled
-    test setup, press R. Open 8 Trip Stats and check for LIVE. After at
-    least 30 seconds press S. Allow any FINISHING state to clear. Expect
-    COMPLETE. Copy the final totals, especially if NOT SAVED appears.
-    If using USB, send !TRIP and save the ADV_TRIP line before restart.
+    and then R. Expect NO SD CARD and no recording. While stopped,
+    !REPORT should still work. Power down, put the card back, boot and
+    retry T. With your spare card and a controlled test setup, press R.
+    Open 8 Trip Stats and check for LIVE. Wait at least 30 seconds and
+    press S. Allow any FINISHING state to clear. Expect COMPLETE.
+    Copy the final totals, especially if NOT SAVED appears.
+    If using USB, send !REPORT while stopped and idle. Copy the entire
+    block from ADV_REPORT through ADV_END into REPORT.txt below the second
+    Before heading. Include ADV_TRIP, ADV_HW, ADV_NODES and all ADV_NODE
+    lines between the markers. If you get an error, record it in notes.
+    Let pending work finish and close any prompts before trying again.
 
     After a normal restart, confirm the ADV stays stopped. Open 8 and
-    compare totals. With multiple trips, use ; or , for older and . or /
-    for newer. Enter returns home. Repeat !TRIP for the displayed summary
-    on 8 or the latest elsewhere. Copy only ADV_TRIP lines for this check.
-    No deliberate power loss is needed.
+    select the same trip. Send !REPORT again and put that entire block
+    below the second After heading. Compare totals. Use ; or , for older
+    and . or / for newer trips. !TRIP and !REPORT use the displayed trip
+    on 8 and the latest elsewhere. Enter returns home. No deliberate
+    power loss is needed.
 
     A near-full spare card should refuse to start when below 16 MiB free.
     Skip that case if you do not already have a suitable spare.
@@ -62,7 +68,8 @@ Use a spare SD card and keep your known-good firmware and settings.
     Try U and cancel with Back. Check that no update starts. The optional
     fifth peer is status only. A new prompt expires after 30 seconds.
     Over USB, !NODE_INFO starts inventory and !NODE_STATUS prints results.
-    Only copy the ADV_NODES and ADV_NODE lines for this check.
+    !REPORT includes cached node results. It starts no inventory. Keep
+    separate node findings in the notes when using full blocks in step 2.
     To compare the results on a computer or phone, see step 6.
 
 4   OPTIONAL OTA ON ONE ACCESSIBLE NODE
@@ -97,15 +104,17 @@ Use a spare SD card and keep your known-good firmware and settings.
     paste one snapshot per box and choose Compare. Leave either box
     empty to review one snapshot. The viewer runs offline.
 
-    Or fill in REPORT.txt and choose Open report. Keep each Before and
-    After heading on a line by itself. Put diagnostic lines below each
-    heading, trips in the trip section and hardware in its own section.
-    Keep node rows with their ADV_NODES header. Put notes elsewhere.
+    Or choose Open report and select REPORT.txt. For full blocks from
+    step 2, leave both headings in the trip section empty. Do not
+    add other diagnostic lines. Choose Compare, then Restart check.
+    Expect Trip totals match for the same COMPLETE trip with no SD errors.
 
-    Select Same ADV boot only for measurements from one uninterrupted
-    boot. Leave it off for the restart test. Clear the viewer when done.
-    It sends nothing and keeps no history. Save comparison creates a
-    local text file only if you choose it.
+    With full blocks the viewer checks automatically whether it can show
+    ADV counter changes. For individual readings use the separate trip and
+    hardware sections. Choose Same ADV boot only if the ADV ran without
+    restarting. Clear the viewer when done. It sends nothing and keeps
+    no history. Save comparison creates a local file without the raw boot
+    marker. The original REPORT.txt still includes that marker.
 
 7   SEND BACK THE RESULTS
 
@@ -114,6 +123,7 @@ Use a spare SD card and keep your known-good firmware and settings.
     coordinates, SD contents or credentials. Use the field guide for
     receipt recovery and the OTA guide for any unexpected update result.
 
+    USB reports  @BASE@/docs/adv-054.md
     Viewer guide @BASE@/docs/adv-053.md
     Trip guide   @BASE@/docs/adv-052.md
     WDG history  @BASE@/docs/adv-051.md

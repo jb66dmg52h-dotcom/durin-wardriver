@@ -8,6 +8,11 @@ c++ -std=c++17 -Wall -Wextra -Werror -g -fsanitize=address,undefined \
 tests/build/test_hardware
 c++ -std=c++17 -Wall -Wextra -Werror -g -fsanitize=address,undefined \
   -Ifirmware/adv-wardriver/src -Icomponents/cluster_protocol/include -Itests/node-writer-host \
+  tests/test_usb_report.cpp -o tests/build/test_usb_report
+tests/build/test_usb_report
+tests/build/test_usb_report --emit > tests/build/usb-report.txt
+c++ -std=c++17 -Wall -Wextra -Werror -g -fsanitize=address,undefined \
+  -Ifirmware/adv-wardriver/src -Icomponents/cluster_protocol/include -Itests/node-writer-host \
   tests/test_writer_start.cpp -o tests/build/test_writer_start
 tests/build/test_writer_start
 

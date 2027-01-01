@@ -4,17 +4,23 @@ Public source for the Durin standalone-first passive wardriver: Cardputer ADV
 master, ESP32-C5 nodes, GNSS, SD logging, Wi-Fi/BLE capture, ESP-NOW clustering,
 and receive-only MeshCore support.
 
-## ADV 0.53 and C5 0.4.2
+## ADV 0.54 and C5 0.4.2
 
-**Compare two reports offline.** Open **CLUSTER-HEALTH.html** from the
-[hardware handoff](docs/releases.md#hardware-handoff). Choose **Try sample**,
-paste one or two sets of USB diagnostics or open a completed **REPORT.txt**.
-Check trip totals after a restart, compare hardware readings or see which
-node changed. **Save comparison** downloads a text summary to your device.
+**Take one USB snapshot.** Stop with **S** and let writes finish.
+Send `!REPORT` with a newline at 115200 baud. The ADV prints the
+selected trip, hardware readings and cached node results in one block.
+Copy from `ADV_REPORT` through `ADV_END`.
 
-Already running ADV 0.52? Use the new [viewer](tools/cluster-health.html)
-without reflashing either board. See the [0.53 guide](docs/adv-053.md)
-for supported reports, counter resets and privacy.
+**Compare reports offline.** Open **CLUSTER-HEALTH.html** from the
+[hardware handoff](docs/releases.md#hardware-handoff) and choose
+**Try sample** or paste a block on each side. For a normal restart,
+select the same saved trip before and after. Choose **Compare**, then
+**Restart check** to check all ten totals and any storage warnings.
+
+Only the ADV needs the firmware update for `!REPORT`. C5 stays at 0.4.2.
+The [viewer](tools/cluster-health.html) still reads individual lines from
+0.52 and 0.53. See the [0.54 guide](docs/adv-054.md) for complete blocks,
+older reports, counter resets and privacy.
 
 ### Trip Stats
 

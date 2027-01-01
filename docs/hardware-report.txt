@@ -35,6 +35,9 @@ Mark each PASS / FAIL / SKIPPED. Add the displayed result or reason.
 [       ] While stopped, H in 4 Files opens history and H returns
 [       ] Same local receipt status after restart, if available
 [       ] Optional offline comparison in CLUSTER-HEALTH.html
+[       ] Optional !REPORT works while stopped without a card
+[       ] Optional !REPORT includes matching ADV_REPORT and ADV_END lines
+[       ] Optional Restart check finds matching COMPLETE trip totals
 
 Viewer check, if tested
 Browser and screen size
@@ -42,9 +45,11 @@ Actual ADV version used for the reports
 What changed between snapshots, such as a restart or a node update
 Expected and observed comparison
 
-For Open report, keep each Before and After heading on its own line.
-Paste one set per side immediately below each heading. A side may be
-empty. Keep comments outside the diagnostic sections.
+For Open report, keep all four headings on lines by themselves.
+Use one complete !REPORT block per side in the second pair only.
+Leave the first pair empty with full blocks. Do not add other
+diagnostic lines to the same side. For older readings use the two
+separate sections. A side may be empty. Put comments at the end.
 
 Trip state before and after restart
 Seconds from S to COMPLETE, or display message if it failed
@@ -63,6 +68,8 @@ Node 3
 Node 4
 Elapsed time, errors or unconfirmed nodes
 
+Hardware section for full !REPORT blocks, ADV_REPORT through ADV_END
+For older reports follow the original instruction below.
 Paste only ADV_CHECK, ADV_HW, ADV_NODES and ADV_NODE lines here
 Before
 After

@@ -68,6 +68,17 @@ li::marker {color:var(--mint)}
 #results {scroll-margin-top:14px; padding-top:12px}
 #title {margin-top:6px; outline:none}
 #alerts {margin-top:12px}
+#verdict:not(:empty) {margin-top:16px; padding:13px 16px; background:var(--panel);
+  border:1px solid var(--line); border-left:3px solid var(--amber); border-radius:8px}
+#verdict.match {border-left-color:var(--mint)}
+#verdict strong {display:block; color:var(--amber); margin-bottom:4px}
+#verdict.match strong {color:var(--mint)}
+#verdict p {font-size:14px}
+#restart {color:var(--mint)}
+@media (max-width:490px) {
+  #results .row nav {width:100%; display:flex}
+  #results .row button {flex:1}
+}
 #alerts:empty {display:none}
 .notice {color:var(--amber); background:#29231c; padding:9px 14px; border-left:3px solid var(--amber); font-size:14px}
 .notice+.notice {padding-top:1px}
@@ -149,11 +160,11 @@ footer {font-size:13px; margin-top:25px; color:var(--sub)}
 <main>
 <header>
   <div class="brand"><svg width="33" height="28" viewBox="0 0 34 28" aria-hidden="true"><path d="M1 20h6l5-15 6 19 5-13 4 9h6" fill="none" stroke="currentColor" stroke-width="3" stroke-linejoin="round"/></svg><b>DURIN</b></div>
-  <span class="source">Offline viewer · 0.53</span>
+  <span class="source">Offline viewer · 0.54</span>
 </header>
 <section id="entry">
   <div class="heading">
-    <div><h1>Report comparison</h1><p>Review one ADV snapshot or compare two from the same device.</p></div>
+    <div><h1>Report comparison</h1><p>Stop with <code>S</code> on the ADV. Send <code>!REPORT</code> over USB and paste the full reply.</p></div>
     <nav aria-label="Load reports">
       <button id="sample">Try sample</button>
       <button id="open"><svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M2 16V4h6l2 2h7v3M2 16l3-7h14l-3 7z" stroke-linejoin="round"/></svg>Open report</button>
@@ -163,7 +174,7 @@ footer {font-size:13px; margin-top:25px; color:var(--sub)}
   <div class="inputs">
     <div class="box">
       <label class="caption" for="input"><span class="mint">Before</span><small>First reading</small></label>
-      <textarea id="input" rows="5" spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="off" placeholder="Paste ADV_TRIP, ADV_HW or cluster diagnostics"></textarea>
+      <textarea id="input" rows="5" spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="off" placeholder="Paste ADV_REPORT through ADV_END or older diagnostics"></textarea>
     </div>
     <div class="box">
       <label class="caption" for="after"><span class="blue">After</span><small>Optional</small></label>
@@ -183,18 +194,23 @@ footer {font-size:13px; margin-top:25px; color:var(--sub)}
 <details id="help">
   <summary>How to collect and open reports</summary>
   <ol>
-    <li>Stop with <code>S</code>. Open a USB terminal at 115200 baud. Send each command on its own line.</li>
-    <li>For a trip, choose it on <code>8</code> and send <code>!TRIP</code>. For hardware, use <code>!CHECK</code> and <code>!HW</code>.</li>
-    <li>For nodes, send <code>!NODE_INFO</code>, wait up to 15 seconds, then send <code>!NODE_STATUS</code>. Include the ADV_NODES header and every ADV_NODE line.</li>
-    <li>Paste just the diagnostic lines. To check a restart, select the same trip again. Compare the totals and check for warnings.</li>
-    <li><b>Open report</b> replaces both boxes with recognized lines from one local text file up to 128 KiB. Use the Before and After headings in REPORT.txt or open a single snapshot.</li>
+    <li>Stop with <code>S</code> and wait for writes to finish. Open a USB terminal at 115200 baud. End each command with a newline.</li>
+    <li>On ADV 0.54, use <code>8</code> to select a saved trip or stay on the dashboard for the newest. Send <code>!REPORT</code>. Copy every line from <code>ADV_REPORT</code> through <code>ADV_END</code>.</li>
+    <li>For a restart check, repeat after a normal restart with the same SD card and trip. Paste one block per side. Choose <b>Compare</b>, then <b>Restart check</b>.</li>
+    <li>Node results are cached. For a fresh inventory, run <code>!NODE_INFO</code> first and wait for it to finish. The storage test <code>!CHECK</code> stays separate.</li>
+    <li>On older firmware use <code>!TRIP</code>, <code>!CHECK</code>, <code>!HW</code> or <code>!NODE_STATUS</code>. Include the node header and every node row. Keep individual lines separate from full blocks.</li>
+    <li><b>Open report</b> replaces both inputs with recognized lines from a local text file up to 128 KiB. For full blocks in REPORT.txt use only the second Before and After pair. Boot markers stay out of saved comparisons.</li>
   </ol>
 </details>
 <section id="results" hidden aria-labelledby="title">
   <div class="row">
     <div><small id="source"></small><h2 id="title" tabindex="-1"></h2></div>
-    <button id="save">Save comparison</button>
+    <nav aria-label="Result controls">
+      <button id="restart">Restart check</button>
+      <button id="save">Save comparison</button>
+    </nav>
   </div>
+  <div id="verdict" role="status" aria-live="polite"></div>
   <div id="alerts"></div>
   <div id="summary"></div>
   <p id="context"></p>
@@ -231,16 +247,51 @@ function readReport(input) {
     const bit = s => s === "0" || s === "1";
     const nodes = new Map();
     const lines = Object.create(null);
-    let check, hw, trip, group;
+    let check, hw, trip, group, report;
+    const badFrame = () => {
+        throw Error("Incomplete or mixed !REPORT block. Copy one full block from ADV_REPORT through ADV_END.");
+    };
     for (const raw of input.split(/\r?\n/)) {
         const line = raw.trim();
-        const match = /^(ADV_CHECK|ADV_HW|ADV_NODES|ADV_NODE|ADV_TRIP)\b/.exec(line);
-        if (!match) continue;
+        if (!line) continue;
+        const match = /^(ADV_REPORT|ADV_END|ADV_CHECK|ADV_HW|ADV_NODES|ADV_NODE|ADV_TRIP)\b/.exec(line);
+        if (!match) {
+            if (report && !lines.ADV_END) badFrame();
+            continue;
+        }
         const kind = match[1];
         const bad = () => { throw Error("Incomplete or invalid " + kind + " line. Copy the full output again."); };
         if (raw.length > 1024 || /[^\t -~]/.test(raw) || !/[ \t]/.test(line[kind.length])) bad();
-        if (lines[kind] && kind !== "ADV_NODES") throw Error("Repeated " + kind + " line. Use one snapshot per box.");
         let body = line.slice(kind.length).trim().replace(/[ \t]+/g, " ");
+        // A firmware snapshot has one fixed sequence. Keep legacy replacement
+        // semantics only when no frame markers are present.
+        if (report) {
+            const expected = !trip ? "ADV_TRIP" : !hw ? "ADV_HW" : !group ? "ADV_NODES" :
+                             nodes.size < group.count ? "ADV_NODE" : "ADV_END";
+            if (lines.ADV_END || kind !== expected) badFrame();
+        }
+        if (kind === "ADV_REPORT") {
+            if (trip || hw || group || check) badFrame();
+            const reasons = {
+                RECORDING: "Stop recording with S before requesting !REPORT.",
+                FINISHING: "Wait for pending writes to finish, then retry !REPORT.",
+                BUSY: "Wait for the current operation to finish, then retry !REPORT.",
+                UNAVAILABLE: "The ADV could not prepare a snapshot. Check its status and retry !REPORT."
+            };
+            const failure = /^error=(RECORDING|FINISHING|BUSY|UNAVAILABLE)$/.exec(body);
+            if (failure) throw Error(failure[1] + ". " + reasons[failure[1]]);
+            const marker = /^v=1 boot=([0-9a-f]{8}) seq=([1-9]\d{0,9})$/.exec(body);
+            if (!marker || !integer(marker[2])) badFrame();
+            report = {boot:marker[1], seq:Number(marker[2])};
+            lines.ADV_REPORT = "ADV_REPORT " + body;
+            continue;
+        }
+        if (kind === "ADV_END") {
+            if (!report || body !== "v=1 boot=" + report.boot + " seq=" + report.seq) badFrame();
+            lines.ADV_END = "ADV_END " + body;
+            continue;
+        }
+        if (lines[kind] && kind !== "ADV_NODES") throw Error("Repeated " + kind + " line. Use one snapshot per box.");
         const fields = Object.create(null);
         if (kind === "ADV_CHECK") {
             const result = /^result=(READY|BUSY|FINISHING WRITES|NO SD CARD|SD SIZE ERROR|NEED 16 MIB FREE|SD TEST FAILED|SD RECOVERY FAILED|NODE STORAGE OFF|CHECK FAILED) /.exec(body);
@@ -257,13 +308,17 @@ function readReport(input) {
         const flags = keys => keys.every(k => bit(fields[k]));
         // Only named, validated fields may reach the UI or a copied report.
         const select = keys => Object.fromEntries(keys.filter(k => Object.hasOwn(fields, k)).map(k => [k, fields[k]]));
-        const canonical = values => kind + " " + Object.entries(values).map(([k,v]) => k + "=" + v).join(" ");
+        const canonical = values => {
+            if (report && Object.keys(values).length !== Object.keys(fields).length) bad();
+            return kind + " " + Object.entries(values).map(([k,v]) => k + "=" + v).join(" ");
+        };
         if (kind === "ADV_TRIP") {
             const totals = ["seconds","meters","ap","bt","nodes","mesh","duplicates","rows","gps_rows","files"];
             const keys = ["slot","count",...totals,"write_error","history_error"];
             const {state} = fields;
             if (fields.v !== "1" || !["EMPTY","LIVE","FINISHING","COMPLETE","INTERRUPTED","UNSAVED"].includes(state) ||
                 Object.keys(fields).length !== keys.length + 2 || !valid(keys) || !flags(["write_error","history_error"])) bad();
+            if (report && (state === "LIVE" || state === "FINISHING")) badFrame();
             trip = {v:1, state};
             for (const k of keys) trip[k] = Number(fields[k]);
             if (state === "EMPTY") {
@@ -299,11 +354,13 @@ function readReport(input) {
             if (!version(fields.adv) || !flags(["active","link","inventory"]) ||
                 !counts.every(k => /^[0-5]$/.test(fields[k]))) bad();
             group = {adv:fields.adv, active:fields.active === "1", link:fields.link === "1", count:Number(fields.paired)};
+            if (report && group.active) badFrame();
             lines[kind] = canonical(select(["adv","link","active","inventory",...counts]));
             nodes.clear();
         } else {
             const metrics = ["error","send_errors","drops","discarded","retries"];
             const optional = ["duplicates","batch_duplicates"].filter(k => Object.hasOwn(fields,k));
+            if (report && optional.length !== 2) bad();
             const info = ["age_s","uptime_s","free","minimum","reset"];
             const {id} = fields;
             if (!group || !/^[1-5]$/.test(id) || nodes.has(id) || !Object.hasOwn(guidance,fields.build) ||
@@ -311,20 +368,24 @@ function readReport(input) {
             const row = select(["id","online","build","error","health",...metrics.slice(1),...optional]);
             const values = {...row};
             if (fields.version !== undefined || info.some(k => Object.hasOwn(fields,k))) {
-                if (!version(fields.version) || !valid(info) || Number(fields.minimum) > Number(fields.free)) bad();
-                row.info = {label:fields.version, ...select(info)};
+                const withheld = report && fields.version === "--";
+                if ((!withheld && !version(fields.version)) || !valid(info) || Number(fields.minimum) > Number(fields.free)) bad();
+                row.info = {label:withheld ? null : fields.version, ...select(info)};
                 Object.assign(values, select(["version",...info]));
             }
             nodes.set(id,{row, line:canonical(values)});
         }
     }
+    if (report && !lines.ADV_END) badFrame();
     if (!group && !hw && !check && !trip) throw Error("Paste a diagnostic snapshot or try the sample.");
     if (group && group.count !== nodes.size) throw Error("Missing or extra node rows. Copy !NODE_STATUS again, including the ADV_NODES line.");
     const ordered = [...nodes.values()].sort((a,b) => a.row.id - b.row.id);
-    const clean = [lines.ADV_CHECK,lines.ADV_HW,lines.ADV_TRIP,lines.ADV_NODES].filter(Boolean);
-    return {group, check, hw, trip, rows:ordered.map(n => n.row), lines:clean.concat(ordered.map(n => n.line))};
+    const clean = report ? [lines.ADV_REPORT, lines.ADV_TRIP, lines.ADV_HW, lines.ADV_NODES] :
+                           [lines.ADV_CHECK, lines.ADV_HW, lines.ADV_TRIP, lines.ADV_NODES].filter(Boolean);
+    for (const node of ordered) clean.push(node.line);
+    if (report) clean.push(lines.ADV_END);
+    return {group, check, hw, trip, report, rows:ordered.map(n => n.row), lines:clean};
 }
-
 </script>
 <script id="comparison">
 const fileLimit = 128 * 1024;
@@ -348,17 +409,44 @@ function readPair(before, after) {
 function parseFile(text) {
     if (text.length > fileLimit) throw Error("Choose a text file up to 128 KiB.");
     const sides = [[], []];
-    let current = null;
+    let current = null, inside = false;
     for (const raw of text.split(/\r\n?|\n/)) {
         const line = raw.trim();
-        if (heading.test(line)) {
+        if (inside) {
+            sides[current ?? 0].push(raw);
+            if (/^ADV_END\b/.test(line)) inside = false;
+        } else if (heading.test(line)) {
             if (current === null && sides[0].length) throw Error("Put diagnostic lines below a Before or After heading.");
             current = line.toLowerCase() === "before" ? 0 : 1;
-        } else if (/^ADV_(TRIP|HW|CHECK|NODES?)\b/.test(line)) {
+        } else if (/^ADV_(REPORT|END|TRIP|HW|CHECK|NODES?)\b/.test(line)) {
+            inside = /^ADV_REPORT\s+v=/.test(line);
             sides[current ?? 0].push(raw.replace(/^\uFEFF/, ""));
         }
     }
     return readPair(...sides.map(lines => lines.join("\n")));
+}
+
+// A slot is relative to the newest entry. It can change when other trips are added.
+// Matching aggregates are evidence for the operator, never an identity or reboot test.
+function restartCheck(before, after) {
+    const uncertain = message => ({status:"inconclusive", message});
+    const a = before?.trip, b = after?.trip;
+    if (!a || !b) return uncertain("Include the same saved trip on both sides, before and after a normal restart.");
+    if (a.state !== "COMPLETE" || b.state !== "COMPLETE") {
+        return uncertain("Both trips must show COMPLETE. Check the state and any storage warnings.");
+    }
+    if (a.write_error || b.write_error || a.history_error || b.history_error) {
+        return uncertain("A storage error was reported. Preserve the card and check the original files.");
+    }
+    if (before.report && after.report && before.report.boot === after.report.boot) {
+        return uncertain("Both reports have the same boot marker. Take the second report after restarting the ADV.");
+    }
+    const totals = {seconds:"duration", meters:"distance", ap:"AP rows", bt:"Bluetooth rows", nodes:"node AP rows",
+                    mesh:"Mesh events", duplicates:"duplicates", rows:"CSV rows", gps_rows:"GPS rows", files:"files"};
+    const changed = Object.keys(totals).filter(k => a[k] !== b[k]).map(k => totals[k]);
+    if (changed.length) return {status:"different", message:"Changed totals include " + changed.join(", ") +
+        ". Check the selected trip and SD card before drawing conclusions."};
+    return {status:"match", message:"Both trips are COMPLETE and all ten totals match. Confirm the same ADV, SD card and trip were used and the ADV actually restarted."};
 }
 
 function buildComparison(before, after, sameBoot = false) {
@@ -459,15 +547,34 @@ function buildComparison(before, after, sameBoot = false) {
         row("Keypad ready", h => h.keypad, flag, stateChange);
         const totals = {frames:"Frames", skipped:"Skipped frames", rows:"Display rows", flushes:"Flushes",
                         polls:"Keypad polls", errors:"Keypad errors", overflows:"Overflows", recoveries:"Recoveries"};
+        let compareCounters = false;
         if (pairedHardware) {
-            canConfirm = hw[0].reset === hw[1].reset && Object.keys(totals).every(k => Number(hw[1][k]) >= Number(hw[0][k]));
-            if (!canConfirm) warnings.push("ADV counters fell or the reset code changed. Check the order and possible restarts. Counter changes are hidden.");
-            else context.push(sameBoot ? "You confirmed the same ADV boot." :
-                "Confirm the same ADV boot to compare counters. Equal reset codes cannot rule out a restart.");
+            const a = before.report, b = after.report;
+            const monotonic = hw[0].reset === hw[1].reset &&
+                Object.keys(totals).every(k => Number(hw[1][k]) >= Number(hw[0][k]));
+            if (Boolean(a) !== Boolean(b)) {
+                context.push("Only one report has a boot marker. ADV counter changes are hidden.");
+            } else if (a && b && a.boot !== b.boot) {
+                context.push("Different boot markers. ADV counter changes are hidden across restarts or devices.");
+            } else if (a && b && before.group.adv !== after.group.adv) {
+                warnings.push("ADV versions differ. Counter changes are hidden.");
+            } else if (a && b && b.seq <= a.seq) {
+                warnings.push("Duplicate or reversed report order. Check the snapshots or use Swap. Counter changes are hidden.");
+            } else if (!monotonic) {
+                warnings.push("ADV counters fell or the reset code changed. Check the order and possible restarts. Counter changes are hidden.");
+            } else if (a && b) {
+                compareCounters = true;
+                context.push("Matching boot markers and increasing report numbers. ADV counter changes are shown.");
+            } else {
+                canConfirm = true;
+                compareCounters = sameBoot;
+                context.push(sameBoot ? "You confirmed the same ADV boot." :
+                    "Confirm the same ADV boot to compare counters. Equal reset codes cannot rule out a restart.");
+            }
         }
         const counters = section("ADV counters", "Cumulative since boot. Display rows are screen updates, separate from trip CSV rows.", hw);
         for (const [key,label] of Object.entries(totals)) {
-            counters(label, h => Number(h[key]), String, canConfirm && sameBoot ? delta() : null);
+            counters(label, h => Number(h[key]), String, compareCounters ? delta() : null);
         }
     }
     const groups = pair.map(r => r?.group && {...r.group, nodes:r.rows});
@@ -509,8 +616,9 @@ function buildComparison(before, after, sameBoot = false) {
 const columnNames = ["Measurement", ...sideNames, "Change"];
 function serialize(model, isSample = false) {
     const fields = values => model.columns.map(i => values[i]).join("\t");
-    const lines = ["Durin 0.53 · " + (isSample ? "SIMULATED DATA · " : "") + model.title,
+    const lines = ["Durin 0.54 · " + (isSample ? "SIMULATED DATA · " : "") + model.title,
                    model.context, ...model.warnings];
+    if (model.restart) lines.push("", "Restart check · " + model.restart.status, model.restart.message);
     for (const s of model.sections) lines.push("", s.title, s.note, fields(columnNames), ...s.rows.map(fields));
     return lines.join("\n") + "\n";
 }
@@ -587,12 +695,22 @@ function invalidate() {
     model = reports = null;
     preview = sameBoot.checked = false;
     byId("results").hidden = true;
-    for (const id of ["summary","alerts","sections","context","title","source","jump"]) byId(id).replaceChildren();
+    for (const id of ["summary","alerts","sections","context","title","source","jump","verdict"]) byId(id).replaceChildren();
     for (const box of boxes) box.removeAttribute("aria-invalid");
     message("");
 }
+function showRestart() {
+    const result = model.restart = restartCheck(...reports);
+    const labels = {match:"Trip totals match", different:"Trip totals differ", inconclusive:"Restart check inconclusive"};
+    const verdict = byId("verdict");
+    verdict.className = result.status;
+    verdict.replaceChildren(element("strong",labels[result.status]), element("p",result.message));
+}
 function render(move = true) {
+    const repeatCheck = Boolean(model?.restart);
     model = buildComparison(...reports,sameBoot.checked);
+    byId("restart").hidden = !reports.some(r => r?.trip);
+    if (repeatCheck) showRestart();
     byId("source").textContent = preview ? "Simulated data · Sample" : "Local report";
     byId("title").textContent = model.title;
     byId("alerts").replaceChildren(...model.warnings.map(w => element("p",w,"notice")));
@@ -625,17 +743,20 @@ function compare() {
 }
 for (const box of boxes) box.addEventListener("input", invalidate);
 byId("review").onclick = compare;
+byId("restart").onclick = showRestart;
 sameBoot.onchange = () => render(false);
 byId("sample").onclick = () => {
     invalidate();
     preview = true;
-    const first = sample.replace("adv=0.50","adv=0.53");
-    const second = first.replaceAll("3950","3890").replace("frames=98","frames=147")
-        .replace("flushes=4","flushes=6").replace("polls=52","polls=78")
-        .replace("match=1 other=1","match=2 other=0").replace("build=OTHER","build=MATCH");
+    const trip = "ADV_TRIP v=1 state=COMPLETE slot=1 count=2 seconds=720 meters=970 ap=18 bt=6 nodes=4 mesh=2 duplicates=4 rows=24 gps_rows=18 files=1 write_error=0 history_error=0";
+    const [, hardware, header, ...peers] = sample.split("\n");
+    function example(stamp, hw) {
+        return ["ADV_REPORT " + stamp, trip, hw, header.replace("adv=0.50","adv=0.54"),
+                ...peers, "ADV_END " + stamp].join("\n");
+    }
     reports = readPair(
-        first + "\nADV_TRIP v=1 state=COMPLETE slot=1 count=1 seconds=600 meters=850 ap=16 bt=4 nodes=2 mesh=1 duplicates=3 rows=20 gps_rows=12 files=1 write_error=0 history_error=0",
-        second + "\nADV_TRIP v=1 state=COMPLETE slot=1 count=2 seconds=720 meters=970 ap=18 bt=6 nodes=4 mesh=2 duplicates=4 rows=24 gps_rows=18 files=1 write_error=0 history_error=0"
+        example("v=1 boot=abcd1234 seq=3",hardware),
+        example("v=1 boot=4422dd00 seq=1",hardware.replace("3950","3890").replace("frames=98","frames=37"))
     );
     render();
 };

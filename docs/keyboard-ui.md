@@ -5,10 +5,12 @@ and [0.50 node controls](adv-050.md). In Nodes, Enter opens details,
 I checks inventory, U prompts for one C5 and A prompts for all base nodes.
 Stop recording before maintenance.
 
-On [ADV 0.52](adv-052.md), open **8 Trip Stats**. With recording stopped,
+On [ADV 0.52](adv-052.md) and later, open **8 Trip Stats**. With recording stopped,
 press **;** or **,** for an older summary, **.** or **/** for a newer one
 and **Enter** to return home. Wait for **FINISHING** to clear before
 ejecting the card. An **INTERRUPTED** summary may omit recent rows.
+On ADV 0.54, [!REPORT](adv-054.md) follows the selection on this page.
+It includes the latest summary on other pages.
 
 On [ADV 0.51](adv-051.md) and later, open **4 Files**, highlight a log and press
 **H** for local upload history. **V** checks a held CSV online when

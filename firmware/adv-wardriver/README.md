@@ -5,9 +5,11 @@ The original native-IDF master and prior artifacts remain as a fallback.
 
 ## Operation
 
-**ADV 0.53** ships with an [offline comparison viewer](../../docs/adv-053.md).
-It reads pasted diagnostics or a completed handoff report. The ADV
-version label changes and 0.52 reports still work without reflashing.
+**ADV 0.54** adds a [read-only USB report](../../docs/adv-054.md).
+With recording stopped and writes complete, send `!REPORT` followed by
+a newline at 115200 baud. Paste the complete block into the offline
+viewer. It also accepts [individual diagnostics](../../docs/adv-053.md)
+from earlier firmware.
 
 **ADV 0.52** adds [trip summaries and recovery](../../docs/adv-052.md)
 and keeps [0.51 upload history](../../docs/adv-051.md).
