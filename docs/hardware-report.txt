@@ -18,9 +18,18 @@ Mark each PASS / FAIL / SKIPPED. Add the displayed result or reason.
 [       ] Under 16 MiB free prevents a start, if tested
 [       ] Keyboard, display sleep and wake
 [       ] Node storage ready and pairing retained
-[       ] Optional OTA reaches verified status
-[       ] Optional repeat skips all already current nodes
+[       ] I shows results within 15 seconds without an OTA transfer
+[       ] Legacy and powered-off peers are distinct
+[       ] Enter displays details and Back returns to the list
+[       ] U prompts for the selected ID and Back cancels
+[       ] Waiting 30 seconds cancels the prompt
+[       ] Optional selected OTA reaches VERIFIED
+[       ] Other nodes and optional peer 5 stay untouched
+[       ] New I reports MATCH and version @C5@ for the updated node
+[       ] Optional repeat skips the already current node
+[       ] Optional A checks all base nodes and skips identical builds
 
+Selected node ID and version before update
 Optional OTA results
 Node 1
 Node 2
@@ -28,7 +37,7 @@ Node 3
 Node 4
 Elapsed time, errors or unconfirmed nodes
 
-Paste only the ADV_CHECK and ADV_HW lines here
+Paste only ADV_CHECK, ADV_HW, ADV_NODES and ADV_NODE lines here
 Before
 After
 

@@ -81,6 +81,15 @@ serial output can contain private information.
 | `keypad`, `polls`, `errors`, `overflows`, `recoveries` | Ready state, serviced polls, runtime I/O errors, FIFO overflows and successful reinitializations. |
 | `writer`, `inbox` | ADV 0.49 node writer task and receive queue initialization. Use `!CHECK` while stopped to test storage. |
 
+## ADV 0.50 cluster check
+
+Use **2 Nodes → I** before any update. Compare the [node detail
+screen](adv-050.md) with `!NODE_STATUS` before and after each test.
+Record the actual version, error code, uptime and memory readings.
+A legacy or missing report leaves those fields unavailable. Establish
+the first measurement on one accessible C5 with **U** and confirm the
+other peers stay unchanged before using **A**.
+
 ## Bench priorities
 
 1. **Validate OTA with one accessible spare.** Start with a paired older

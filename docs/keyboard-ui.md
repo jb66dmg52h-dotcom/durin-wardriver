@@ -1,5 +1,12 @@
 # Keyboard dashboard
 
+For the **Cardputer ADV** application, use the [operating guide](../firmware/adv-wardriver/README.md)
+and [0.50 node controls](adv-050.md). In Nodes, Enter opens details,
+I checks inventory, U prompts for one C5 and A prompts for all base nodes.
+Stop recording before maintenance.
+
+## Original native-IDF master
+
 Seven full-screen pages follow `ui-concept.png`: Session, Nodes, GNSS, Storage,
 Uploads, Settings, and MeshCore reception. Built for the ADV's TCA8418 controller at I2C address 0x34,
 SDA 8 / SCL 9. The original Cardputer GPIO keyboard is not supported.

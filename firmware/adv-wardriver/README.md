@@ -16,8 +16,10 @@ because HDOP is not a distance. Uploads never automatically delete local CSVs.
 While AP recording is active, a provisioned ADV checks channel 6 for three
 seconds every 30 seconds. An authenticated paired node keeps cluster mode active;
 otherwise the ADV immediately resumes solo scanning. Unknown nodes cannot join.
-Manually selecting Nodes while cluster mode is active disables auto-detect until
-the next reboot; selecting it again enables cluster mode directly.
+The **C** key toggles the cluster link. Turning it off disables auto-detect
+until you re-enable it or reboot. Opening Nodes only changes pages.
+See the [cluster health guide](../../docs/adv-050.md) for inventory and
+per-node diagnostics.
 
 The Cap LoRa-1262 runs a bare native MeshCore client on the current recommended
 USA/Canada narrow preset: 910.525 MHz, SF7, 62.5 kHz, CR 4/5, private sync word.
@@ -43,11 +45,11 @@ files appear in the Files screen and serial dump. Upload All sends pending WiGLE
 CSV files and converts eligible MCL rows into signed `meshcore_nodes` batches in
 the same Wi-Fi session. Successful MCL files receive the same `.WDG` completion
 marker as CSV files and remain on the card by default. Selecting Upload on an
-individual MCL file uses that same signed path. The Nodes screen shows live LoRa
-RX/advert/log counters.
+individual MCL file uses that same signed path. The Nodes screen shows paired
+C5 health. The MeshCore screen shows radio activity.
 
-Keyboard: 1 dashboard, 2 nodes, 3 GNSS, 4 files, 5 uploads, 6 settings,
-7 MeshCore; Tab next. The MeshCore page shows radio RX, public-message and TX
+Use 1 for the dashboard, 2 for nodes, 3 for GNSS, 4 for files, 5 for uploads,
+6 for settings, 7 for MeshCore and 8 for trip stats. Tab opens the next page. The MeshCore page shows radio RX, public-message and TX
 totals plus the three latest Public messages with direction, hops and age. Press
 Enter to compose, use the normal keyboard and Shift, Enter to queue the message,
 Backspace to edit, or backtick to cancel. Mesh radio receive/transmit follows the
@@ -170,7 +172,12 @@ remains the provisioning path; then flash this master without touching NVS.
 
 ## Maintenance / destructive format
 
-Use **Nodes → U** for [routine C5 OTA](../../docs/node-ota.md).
+Stop first. **2 Nodes → I** requests read-only inventory. **U** prompts
+for [one selected OTA update](../../docs/node-ota.md). **A** prompts for
+the entire base group. Each transfer needs confirmation on the ADV.
+Use `!NODE_INFO` for inventory and `!NODE_STATUS` for the latest result.
+A raw serial R reboots to remount SD and is refused while recording or
+while node writes are pending.
 Send `!HW` over USB at 115200 with a newline for [hardware counters](../../docs/hardware-performance.md).
 It leaves the active screen alone.
 
@@ -185,7 +192,8 @@ erase and does not make old data forensically unrecoverable.
 ## Verification / limits
 
 Run bash tests/run.sh, bash tests/run-node-observations.sh, and
-bash tests/run-ui.sh from the repository root. Protocol tests cover HMAC
+bash tests/run-ui.sh from the repository root. Also run `bash tests/run-hardware.sh`
+for the ADV node manager, boot, writer, display and keypad. Protocol tests cover HMAC
 tampering, replay, challenge/session changes and lossy receipt simulations.
 The observation codec and malformed-beacon parser have 100,000 fuzz cases.
 

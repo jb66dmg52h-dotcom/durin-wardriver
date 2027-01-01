@@ -11,16 +11,19 @@ compiled firmware for 8 MiB boards.
 | Seeed Studio XIAO ESP32-C5 | `durin-xiao-esp32c5.zip` | Set up each C5 over USB before assembly, or recover it. |
 
 Already have paired C5s with the [OTA bootstrap](node-ota.md)? Install the
-new ADV, open **Nodes** and press **U**. The ADV sends its embedded update.
+new ADV, stop recording and open **2 Nodes**. Use **I** for inventory.
+With ADV 0.50, **U** prompts for the selected C5 and **A** for the whole
+base group. Confirm the target with **Enter**. Older ADV builds use U
+for the entire group.
 Keep all boards powered until **VERIFIED**. A full progress bar only confirms
 that the ADV sent the bytes. Retry with **U** to skip confirmed builds.
 Reinstalling the C5 USB package resets the active slot to the factory image.
 The downloads contain no pairing keys. See the [provisioning guide](build-and-provision.md)
 for initial setup.
 
-**Upgrading to ADV 0.49** requires only the ADV package for an existing
-0.4.1 cluster. Leave the C5s and pairing alone. Use the
-[pre-drive and receipt guide](adv-049.md) before the next trip.
+**ADV 0.50** can run with existing 0.4.1 nodes. Install C5 0.4.2 over
+the air to enable [read-only firmware and health reports](adv-050.md).
+The [pre-drive and receipt guide](adv-049.md) still applies.
 
 ## Install over USB
 
@@ -53,14 +56,17 @@ pre-release. Only use it after the cluster, native and host jobs are green.
 Extract the outer ZIP and read **START-HERE.txt**. The ADV folder is ready
 for the installation procedure above. The C5 factory package stays zipped in
 **recovery-only**. For an assembled cluster, use the ADV's built-in updater
-when a C5 update is needed. Return only the completed **REPORT.txt**.
+when a C5 update is needed. **CLUSTER-HEALTH.html** reviews diagnostic
+lines locally in a browser. Return only the completed **REPORT.txt**.
 Before editing it, verify the extracted files against **SHA256SUMS.txt**
 from the root of the handoff, for example with `sha256sum -c SHA256SUMS.txt`.
 
 For a local handoff run `python tools/prepare_handoff.py` after the three
 packaging checks below. It reads the clean, verified ZIPs from
 `artifacts/release/` and writes `artifacts/handoff/`. It checks the commit
-and payload pairing and refuses unexpected files in its output directory.
+and both firmware versions. It refuses stale files and preserves edited
+reports. Rename an old handoff folder before staging a different build.
+Run `python tests/test_handoff.py` for the synthetic packaging tests.
 
 ## Publishing for maintainers
 

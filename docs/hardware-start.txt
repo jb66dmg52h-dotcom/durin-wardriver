@@ -37,28 +37,45 @@ Use a spare SD card and keep your known-good firmware and settings.
     A near-full spare card should refuse to start when below 16 MiB free.
     Skip that case if you do not already have a suitable spare.
 
-3   CHECK THE CLUSTER
+3   CHECK THE CLUSTER WITHOUT UPDATING
 
-    Already using Durin OTA on C5 @C5@? ADV @ADV@ does not require a new
-    C5 flash. If you intend to test OTA, use one accessible, paired
-    bench setup first. Nodes > U targets ALL paired base nodes, 1 to 4.
-    The optional fifth peer is excluded. A different build can have the
-    same version string. Use stable power and a known recovery path.
-    Never disconnect power during an update.
+    Stop with S if needed. Open 2 Nodes and power your paired C5s.
+    I checks the installed builds without sending firmware. Allow up to
+    15 seconds. An older node including 0.4.1 should say LEGACY. An idle
+    link after the check is normal. Select with ; and . then press Enter
+    for details. Back returns to the list. Copy the results to REPORT.txt.
 
-    Keep power connected past 100% until VERIFIED. Record each outcome.
-    Retry with the identical ADV binary. Matching validated nodes should
-    be skipped. If a node stays unconfirmed, leave the original files
-    intact and report its node number and displayed error. Do not erase
-    or re-provision to clear a warning.
+    Try U and cancel with Back. Check that no update starts. The optional
+    fifth peer is status only. A new prompt expires after 30 seconds.
+    Over USB, !NODE_INFO starts inventory and !NODE_STATUS prints results.
+    Only copy the ADV_NODES and ADV_NODE lines for this check.
+    To review them on a computer or phone, open CLUSTER-HEALTH.html
+    locally. Paste the lines into the page. It needs no connection.
 
-4   SEND BACK THE RESULTS
+4   OPTIONAL OTA ON ONE ACCESSIBLE NODE
+
+    Keep your known-good firmware and a recovery path. Use stable power.
+    In Nodes select one paired base C5 with ; and . Press U. Check that
+    the prompt names exactly that node and C5 @C5@. Enter confirms.
+    Keep all boards powered through 100% and VERIFYING until VERIFIED.
+
+    Press I again. Look for MATCH, firmware @C5@ and fresh details.
+    Confirm that all other C5s were left alone. Repeat U on this same
+    node with the identical ADV binary. It should skip the write. If
+    unconfirmed, report the displayed code. Do not erase or re-pair.
+    The same version text can describe different compiled builds.
+
+    A asks to update ALL paired base nodes. Only do this when intended
+    and after the first node is verified. Never unplug during an update.
+
+5   SEND BACK THE RESULTS
 
     Complete REPORT.txt. Record skipped tests honestly. No live WDG
     submission is needed. Do not share raw logs, SSIDs, addresses, keys,
     coordinates, SD contents or credentials. Use the field guide for
     receipt recovery and the OTA guide for any unexpected update result.
 
-    Field guide  @BASE@/docs/adv-049.md
+    Nodes guide  @BASE@/docs/adv-050.md
+    SD guide     @BASE@/docs/adv-049.md
     OTA guide    @BASE@/docs/node-ota.md
     Measurements @BASE@/docs/hardware-performance.md

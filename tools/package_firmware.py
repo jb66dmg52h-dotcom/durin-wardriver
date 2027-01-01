@@ -64,10 +64,12 @@ def main():
         "durin-cardputer-adv", "M5Stack Cardputer ADV", "esp32s3",
         "adv-wardriver/.pio/build/cardputer_adv",
         [(0, "bootloader.bin"), (0x8000, "partitions.bin"), (0x10000, "firmware.bin")],
-        "This ADV includes the matching C5 application. For paired, bootstrapped\n"
-        "nodes, open Nodes and press U after updating the ADV. Leave all devices\n"
-        "powered until VERIFIED. A full bar only means the bytes were sent. Retry\n"
-        "with U if needed. Confirmed builds are skipped. No SD copy is needed.",
+        "This ADV includes the matching C5 application. No SD copy is needed.\n"
+        "For paired OTA nodes, stop recording and open Nodes. Press I to check\n"
+        "versions without updating. Use semicolon or period to select. Press U for\n"
+        "that node, or A for all paired base nodes (1-4). Check the target and\n"
+        "press Enter to confirm or Back to cancel. Keep stable power through\n"
+        "VERIFIED even after 100%. Confirmed builds are skipped.",
         version,
     )
     node = package(
@@ -76,7 +78,7 @@ def main():
         [(0x2000, "bootloader.bin"), (0x8000, "partitions.bin"),
          (0xf000, "ota_data_initial.bin"), (0x20000, "firmware.bin")],
         "USB bootstrap or recovery. This resets OTA slot selection to the factory\n"
-        "app. For routine updates on paired nodes, use Nodes > U on the updated ADV.",
+        "app. For routine updates on paired nodes, use the ADV Nodes menu instead.",
         version,
     )
     (OUT / "SHA256SUMS.txt").write_bytes((adv + node).encode("ascii"))

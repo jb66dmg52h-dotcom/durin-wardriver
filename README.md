@@ -4,7 +4,19 @@ Public source for the Durin standalone-first passive wardriver: Cardputer ADV
 master, ESP32-C5 nodes, GNSS, SD logging, Wi-Fi/BLE capture, ESP-NOW clustering,
 and receive-only MeshCore support.
 
-## ADV 0.49
+## ADV 0.50 and C5 0.4.2
+
+Install the ADV first. Stop with **S**, open **2 Nodes** and press **I**
+for a read-only inventory. Select a node with **;** or **.** and press
+**Enter** for details. An older C5 can still update over the air. It
+shows **LEGACY** until it supports the new report.
+
+**U now prompts for one selected C5.** Confirm the displayed ID before
+pressing Enter. After one node passes, **A** can check and update the
+base group. Peer 5 stays untouched. See the [cluster guide](docs/adv-050.md)
+and [roadmap](docs/roadmap.md).
+
+### Storage and upload receipts
 
 While stopped, press **T** on the dashboard to check storage before a
 drive. Every start repeats the test. Use **!CHECK** over USB for the
@@ -15,13 +27,13 @@ for the result labels, upgrade behavior and recovery steps.
 For a hardware check before release, use a successful **Firmware** run's
 [hardware handoff](docs/releases.md#hardware-handoff). The download includes
 an installation guide, the compiled ADV with embedded C5, a separate recovery
-ZIP and a report form.
+ZIP, an offline **CLUSTER-HEALTH.html** viewer and a report form.
 
 ## Flash without compiling
 
 For a paired cluster that already uses OTA, take **durin-cardputer-adv.zip**
 from [GitHub Releases](https://github.com/jb66dmg52h-dotcom/durin-wardriver/releases).
-Install the ADV. To update the C5s, use **Nodes → U**. Keep boards powered until the
+Install the ADV. To update one C5, use **Nodes → U**. Keep boards powered until the
 ADV confirms each running C5 build. See the [OTA guide](docs/node-ota.md).
 
 Use **durin-xiao-esp32c5.zip** for a new node or deliberate USB recovery.

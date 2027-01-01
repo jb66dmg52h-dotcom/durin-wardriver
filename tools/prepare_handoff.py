@@ -1,5 +1,6 @@
 """Prepare the tester folder from the clean, offline-replayed ZIPs only."""
 from hashlib import sha256
+from io import BytesIO
 from pathlib import Path
 import os
 import re
@@ -11,35 +12,57 @@ ADV = "durin-cardputer-adv"
 C5 = "durin-xiao-esp32c5"
 
 
+def c5_version():
+    config = (ROOT / "firmware/node-c5/CMakeLists.txt").read_text(encoding="utf-8")
+    match = re.search(r'^\s*set\s*\(\s*PROJECT_VER\s+"([^"]+)"\s*\)', config, re.MULTILINE)
+    if not match:
+        raise ValueError("Cannot determine the configured C5 version")
+    return match.group(1)
+
+
+def is_link(path):
+    # Python 3.12+ also exposes Windows junctions.
+    return path.is_symlink() or (hasattr(path, "is_junction") and path.is_junction())
+
+
 def stage(source, out, sha, version, repo, run):
+    packages = {}
     checksums = ""
     for board in (ADV, C5):
         archive = source / f"{board}.zip"
-        checksums += f"{sha256(archive.read_bytes()).hexdigest()}  {archive.name}\n"
+        packages[board] = archive.read_bytes()
+        checksums += f"{sha256(packages[board]).hexdigest()}  {archive.name}\n"
     if (source / "SHA256SUMS.txt").read_bytes() != checksums.encode("ascii"):
         raise ValueError("Handoff requires the verified pair of ZIPs")
 
     files = {}
     # Extract just the ADV by allowlist. Leave the C5 factory install zipped
     # and clearly separated so it cannot be mistaken for an OTA payload.
-    with ZipFile(source / f"{ADV}.zip") as adv, ZipFile(source / f"{C5}.zip") as node:
+    common = {"README.txt", "flash_args", "bootloader.bin", "partitions.bin", "firmware.bin"}
+    with ZipFile(BytesIO(packages[ADV])) as adv, ZipFile(BytesIO(packages[C5])) as node:
         for board, archive in ((ADV, adv), (C5, node)):
+            expected = common if board == ADV else common | {"ota_data_initial.bin"}
+            if sorted(archive.namelist()) != sorted(f"{board}/{name}" for name in expected):
+                raise ValueError(f"Unexpected contents in {board}.zip")
             readme = archive.read(f"{board}/README.txt").decode().splitlines()
             if f"Commit {sha}" not in readme:
                 raise ValueError(f"Stale package for {board}")
-        for filename in ("README.txt", "flash_args", "bootloader.bin", "partitions.bin", "firmware.bin"):
+        for filename in common:
             key = f"{ADV}/{filename}"
             files[key] = adv.read(key)
         payload = node.read(f"{C5}/firmware.bin")
         image = files[f"{ADV}/firmware.bin"]
         if image.count(payload) != 1 or b"DURIN_CI_INCREMENTAL_NODE" in image:
             raise ValueError("Expected the original clean embedded C5 application")
-        if version.encode("ascii") + b"\0" not in image:
+        # A version string in the embedded node cannot identify the ADV.
+        label = version.encode("ascii") + b"\0"
+        if image.count(label) <= payload.count(label):
             raise ValueError("Wrong ADV version")
-        node_version = payload[48:80].split(b"\0", 1)[0].decode("ascii")
-        if not node_version:
-            raise ValueError("Missing C5 version")
-    files[f"recovery-only/{C5}.zip"] = (source / f"{C5}.zip").read_bytes()
+        node_version = c5_version()
+        if not payload[48:80].startswith(node_version.encode("ascii") + b"\0"):
+            raise ValueError("Wrong C5 version")
+    files[f"recovery-only/{C5}.zip"] = packages[C5]
+    files["CLUSTER-HEALTH.html"] = (ROOT / "tools" / "cluster-health.html").read_bytes()
     base = f"https://github.com/{repo}"
     fields = {"ADV": version, "C5": node_version, "COMMIT": sha,
               "BUILD": f"{base}/actions/runs/{run}" if run else "local",
@@ -49,25 +72,35 @@ def stage(source, out, sha, version, repo, run):
         text = (ROOT / "docs" / template).read_text(encoding="utf-8")
         for key, value in fields.items():
             text = text.replace(f"@{key}@", value)
-        if re.search(r"@[A-Z]+@", text):
+        if re.search(r"@[A-Z][A-Z_0-9]*@", text):
             raise ValueError(f"Unfilled field in {name}")
         files[name] = text.encode("utf-8")
 
-    # Refuse stale contents in a reused folder, especially unrelated SD files.
+    manifest = "".join(f"{sha256(data).hexdigest()}  {name}\n"
+                       for name, data in sorted(files.items()))
+    files["SHA256SUMS.txt"] = manifest.encode("ascii")
+
+    # An identical retry is safe. Never overwrite a completed tester report
+    # or mix an old handoff with a different build.
     out.mkdir(parents=True, exist_ok=True)
-    allowed = set(files) | {"SHA256SUMS.txt"}
+    if is_link(out):
+        raise ValueError("Use a real handoff directory")
     for path in out.rglob("*"):
-        if path.is_symlink() or (path.is_file() and path.relative_to(out).as_posix() not in allowed):
-            raise ValueError("Use an empty handoff directory")
-    manifest = ""
-    for name, data in sorted(files.items()):
+        key = path.relative_to(out).as_posix()
+        if not is_link(path):
+            if key in (ADV, "recovery-only") and path.is_dir():
+                continue
+            if key in files and path.is_file() and path.read_bytes() == files[key]:
+                continue
+        raise ValueError(f"Preserve {key} and use an empty handoff directory")
+    for name, data in files.items():
         path = out / name
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(data)
+        if not path.exists():
+            with path.open("xb") as stream:
+                stream.write(data)
         if path.read_bytes() != data:
             raise ValueError(f"Failed to verify {name}")
-        manifest += f"{sha256(data).hexdigest()}  {name}\n"
-    (out / "SHA256SUMS.txt").write_bytes(manifest.encode("ascii"))
     print(f"Verified handoff for ADV {version} and C5 {node_version} at {sha}")
 
 

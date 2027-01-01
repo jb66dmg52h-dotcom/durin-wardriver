@@ -1,5 +1,14 @@
 # Project handoff for local work
 
+For the current **ADV 0.50 and C5 0.4.2** pairing, start with the
+[hardware handoff](docs/releases.md#hardware-handoff), [operator guide](docs/adv-050.md)
+and [roadmap](docs/roadmap.md). Use one accessible node for the first OTA.
+The original phase-zero notes below describe the native-IDF reference
+master. The [ADV application](firmware/adv-wardriver/README.md) has its own
+display, storage and radio behavior.
+
+## Native-IDF reference
+
 ## Goal and hardware
 
 Passive-only wardriving cluster: four Seeed XIAO ESP32-C5 nodes, user SKU 100010048, and one M5Stack Cardputer ADV ESP32-S3 master. All co-located in Canada. Cap LoRa-1262 868–923 MHz initially GNSS-only; LoRa is disabled in current firmware. Transport is encrypted unicast ESP-NOW at home channel 6, with nodes scheduling 2.4/5 GHz passive beacon capture and returning home to report.

@@ -1,0 +1,240 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Durin · Cluster health</title>
+<style>
+:root{color-scheme:dark;--bg:#0a1219;--panel:#111e28;--line:#293d4b;--text:#ecf2f6;--sub:#adc1cb;--ok:#75e3c1;--warn:#ffc575;--cool:#8fcbff}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.5 system-ui,sans-serif}
+main{max-width:1080px;margin:auto;padding:22px clamp(16px,4vw,50px) 48px}
+header,.row,nav{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+header{border-bottom:1px solid var(--line);padding-bottom:17px}
+strong{display:flex;align-items:center;font-size:17px;letter-spacing:.18em;gap:10px}
+svg{color:var(--ok)}
+small,.label,code{font:600 12px/1.5 ui-monospace,Consolas,monospace;letter-spacing:.06em;color:var(--sub)}
+code{color:var(--cool);font-size:14px;white-space:nowrap}
+h1{margin:26px 0 2px;font-size:clamp(30px,5vw,42px);letter-spacing:-.04em;line-height:1.2}
+h2{margin:0;font-size:20px;letter-spacing:-.02em}
+p{color:var(--sub);margin:8px 0}
+section{margin-top:24px}
+#inputPanel,article{background:var(--panel);border:1px solid var(--line);border-radius:13px;padding:18px}
+#inputPanel{display:grid;grid-template-columns:1fr 1.15fr;gap:22px}
+ol{margin:10px 0 0;padding-left:22px;font-size:15px;color:var(--sub)}
+li{margin-bottom:6px;padding-left:3px}li::marker{color:var(--ok);font-weight:700}
+textarea{display:block;width:100%;resize:vertical;border:1px solid #405765;background:var(--bg);color:var(--text);padding:12px;border-radius:8px;font:13px/1.5 ui-monospace,Consolas,monospace;margin-bottom:10px}
+textarea::placeholder{color:#8ca4b4}
+button{background:transparent;color:var(--text);font:600 14px system-ui;border:1px solid #46606e;border-radius:8px;padding:9px 14px;cursor:pointer;min-height:42px}
+button:hover{border-color:var(--ok)}
+button:focus-visible,textarea:focus-visible{outline:3px solid var(--cool);outline-offset:3px}
+#review{background:var(--ok);color:#092422;border-color:var(--ok)}
+nav{justify-content:flex-start;gap:8px}
+#status{margin-top:14px;font-size:14px}
+#nodes,#summary{display:grid;gap:12px;margin:14px 0 24px;grid-template-columns:repeat(auto-fit,minmax(min(100%,212px),1fr))}
+#nodes{grid-template-columns:repeat(auto-fit,minmax(min(100%,335px),1fr))}
+#summary>div{border-left:2px solid var(--line);padding-left:12px}
+b{display:block;font-size:19px;overflow-wrap:anywhere}
+.ok{color:var(--ok)}.warn{color:var(--warn)}.cool{color:var(--cool)}
+.tag{font:700 12px ui-monospace,Consolas,monospace;letter-spacing:.04em;border:1px solid currentColor;border-radius:20px;padding:5px 10px}
+dl{margin:10px 0 0;font-size:14px}dl div{display:flex;flex-wrap:wrap;gap:2px 10px;padding:6px 0;border-top:1px solid var(--line)}
+dt{color:var(--sub)}dd{margin-left:auto;text-align:right;overflow-wrap:anywhere}
+footer{color:var(--sub);font-size:13px;padding-top:16px;border-top:1px solid var(--line);margin-top:24px}
+[hidden]{display:none!important}
+@media(max-width:740px){
+#summary{grid-template-columns:repeat(2,minmax(0,1fr));gap:16px 8px}
+#summary>div{padding-left:9px}#summary small{font-size:11px}#summary b{font-size:16px}
+#inputPanel{grid-template-columns:1fr;gap:12px}button{padding:9px 11px}main{padding-top:15px}}
+</style>
+</head>
+<body>
+<main>
+<header><strong><svg width="33" height="28" viewBox="0 0 34 28" aria-hidden="true"><path d="M1 20h6l5-15 6 19 5-13 4 9h6" fill="none" stroke="currentColor" stroke-width="3" stroke-linejoin="round"/></svg>DURIN</strong><small>OFFLINE / ADV + C5</small></header>
+<h1>Cluster health</h1>
+<p>Review a snapshot from your Cardputer ADV. Nothing leaves this page.</p>
+<section id="inputPanel">
+<div><h2>Read the cluster</h2>
+<ol>
+<li>Stop with <code>S</code> on the ADV. Open a USB terminal at 115200 baud.</li>
+<li>Send <code>!CHECK</code>, <code>!HW</code> and <code>!NODE_INFO</code> on separate lines. Wait up to 15 seconds.</li>
+<li>Send <code>!NODE_STATUS</code>. Paste the diagnostic lines from one ADV.</li>
+</ol>
+</div>
+<div>
+<label for="input" class="label">ADV_CHECK · ADV_HW · ADV_NODES · ADV_NODE</label>
+<textarea rows="5" id="input" maxlength="65536" spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="off" placeholder="Paste the lines here, or try the sample."></textarea>
+<nav><button id="review">Review</button><button id="sample">Try sample</button><button id="clear">Clear</button></nav>
+</div>
+</section>
+<p id="status" role="status"></p>
+<section id="results" hidden>
+<div class="row"><h2 id="title"></h2><small id="source"></small></div>
+<div id="summary"></div>
+<div id="nodes"></div>
+</section>
+<footer>Local viewer · No live connection, saved history or firmware controls. Use the ADV to confirm an update. Keep credentials and raw logs out of support reports.</footer>
+</main>
+<script id="reader">
+const sample = [
+    "ADV_CHECK result=READY free_mib=12668 writer=1 inbox=1 cluster=1 gps=0 battery_mv=3950 online=0/3",
+    "ADV_HW reset=1 battery_mv=3950 heap=87100 largest=32768 minimum=60416 canvas=1 frames=98 skipped=14 rows=1856 present_max_us=21900 sd_hz=4000000 flushes=4 flush_max_us=3400 keypad=1 polls=52 errors=0 overflows=0 recoveries=0 writer=1 inbox=1",
+    "ADV_NODES adv=0.50 link=0 active=0 inventory=1 paired=3 completed=3 failed=0 match=1 other=1 legacy=1",
+    "ADV_NODE id=1 online=0 build=MATCH error=0 health=1 send_errors=0 drops=0 discarded=0 retries=1 duplicates=0 batch_duplicates=0 version=0.4.2 age_s=6 uptime_s=2450 free=78124 minimum=66512 reset=1",
+    "ADV_NODE id=2 online=0 build=OTHER error=0 health=1 send_errors=1 drops=0 discarded=0 retries=2 duplicates=0 batch_duplicates=0 version=0.4.2 age_s=5 uptime_s=870 free=75020 minimum=62900 reset=3",
+    "ADV_NODE id=3 online=0 build=LEGACY error=0 health=0 send_errors=0 drops=0 discarded=0 retries=0 duplicates=0 batch_duplicates=0"
+].join("\n");
+const guidance = {
+    MATCH: "Validated build matches the bundled C5. No update needed.",
+    OTHER: "Different build. Compare the intended version before updating.",
+    LEGACY: "This node cannot answer read-only inventory. Its installed version is unknown.",
+    UNKNOWN: "No validated report. Allow boot to finish, check power and repeat inventory.",
+    OFFLINE: "No announcement during the check. Check power and pairing.",
+    FAILED: "Update failed. Record the error code and check the OTA guide.",
+    CHECK: "Still checking. Wait for the ADV to finish, then request status again.",
+    AUX: "Status only. This peer is excluded from C5 updates.",
+    "--": "No current snapshot. Press I in Nodes while stopped."
+};
+function readReport(input) {
+    const rows = new Map();
+    let check, hw, group;
+    const integer = s => /^(0|[1-9]\d{0,9})$/.test(s) && Number(s) <= 4294967295;
+    const version = s => typeof s === "string" && /^[A-Za-z0-9.+_-]{1,31}$/.test(s);
+    const bit = s => s === "0" || s === "1";
+    if (input.length > 65536) throw Error("Use a single snapshot under 64 KiB.");
+    for (const raw of input.split(/\r?\n/)) {
+        const line = raw.trim();
+        const match = /^(ADV_CHECK|ADV_HW|ADV_NODE|ADV_NODES)\s+(.+)$/.exec(line);
+        if (!match) continue;
+        const [,kind,body] = match;
+        const bad = () => { throw Error("Incomplete " + kind + " line. Copy the full output again."); };
+        if (line.length > 1024) bad();
+        const fields = Object.create(null);
+        const result = /^result=(READY|BUSY|FINISHING WRITES|NO SD CARD|SD SIZE ERROR|NEED 16 MIB FREE|SD TEST FAILED|SD RECOVERY FAILED|NODE STORAGE OFF|CHECK FAILED) /.exec(body);
+        for (const pair of body.slice(result ? result[0].length : 0).split(/\s+/)) {
+            const pieces = pair.split("=");
+            if (pieces.length !== 2 || fields[pieces[0]] !== undefined) bad();
+            fields[pieces[0]] = pieces[1];
+        }
+        const valid = keys => keys.every(k => integer(fields[k]));
+        if (kind === "ADV_CHECK") {
+            if (!result || !integer(fields.free_mib) || !bit(fields.gps)) bad();
+            check = {result:result[1], space:fields.free_mib, gps:fields.gps};
+        } else if (kind === "ADV_HW") {
+            if (!valid(["heap","minimum","battery_mv","flush_max_us"]) || !bit(fields.writer) || !bit(fields.inbox)) bad();
+            hw = {heap:fields.heap, minimum:fields.minimum, mv:fields.battery_mv,
+                  flush:fields.flush_max_us, ready:fields.writer === "1" && fields.inbox === "1"};
+        } else if (kind === "ADV_NODES") {
+            if (!version(fields.adv) || !bit(fields.active) || !bit(fields.link) || !/^[0-5]$/.test(fields.paired)) bad();
+            group = {adv:fields.adv, active:fields.active === "1", link:fields.link === "1", count:Number(fields.paired)};
+            rows.clear();
+        } else {
+            if (!group || !/^[1-5]$/.test(fields.id) || rows.has(fields.id) ||
+                !Object.hasOwn(guidance, fields.build) || !bit(fields.health) || !bit(fields.online) ||
+                !valid(["error","send_errors","drops","discarded","retries"])) bad();
+            const {id, build, error, online, health, send_errors, drops, discarded, retries} = fields;
+            const row = {id, build, error, online, health, send_errors, drops, discarded, retries};
+            if (fields.version !== undefined) {
+                if (!version(fields.version) || !valid(["age_s","uptime_s","free","minimum","reset"]) ||
+                    Number(fields.minimum) > Number(fields.free)) bad();
+                const {version:label, age_s, uptime_s, free, minimum, reset} = fields;
+                row.info = {label,age_s,uptime_s,free,minimum,reset};
+            }
+            rows.set(id,row);
+        }
+    }
+    if (!group && !hw && !check) throw Error("Paste a diagnostic snapshot or try the sample.");
+    if (group && group.count !== rows.size) throw Error("Missing or extra node rows. Copy !NODE_STATUS again, including the ADV_NODES line.");
+    return {group, check, hw, rows:[...rows.values()].sort((a,b) => a.id - b.id)};
+}
+</script>
+<script>
+const el = id => document.getElementById(id);
+const kib = n => Math.round(n / 1024) + " KiB";
+const add = (parent, type, text, css="") => {
+    const child = document.createElement(type);
+    child.textContent = text;
+    child.className = css;
+    parent.append(child);
+    return child;
+};
+function reset() {
+    el("results").hidden = true;
+    for (const id of ["nodes","summary","title","source","status"]) el(id).replaceChildren();
+}
+function show(input, example) {
+    reset();
+    let report;
+    try { report = readReport(input); }
+    catch (error) {
+        el("status").className = "warn";
+        el("status").textContent = error.message;
+        return;
+    }
+    const {group,hw,check,rows} = report;
+    const metric = (label, value, tone="") => {
+        const item = add(el("summary"), "div", "");
+        add(item, "small", label);
+        add(item, "b", value, tone);
+    };
+    el("results").hidden = false;
+    el("title").textContent = (example ? "Sample · " : "") + (group ? "ADV " + group.adv + " · " + rows.length + " paired" : "Cardputer ADV");
+    el("source").textContent = example ? "SIMULATED DATA" : "PASTED SNAPSHOT";
+    el("source").className = example ? "warn" : "cool";
+    el("status").textContent = example ? "Sample only. Your pasted text is unchanged." : "Review the values below before sharing a report.";
+    el("status").className = example ? "warn" : "ok";
+    if (group) metric("CLUSTER", group.active ? "Check in progress" : group.link ?
+        rows.filter(r => r.online === "1").length + " online" : "Link idle", group.active ? "warn" : "cool");
+    if (check) {
+        metric("PRE-DRIVE", check.result, check.result === "READY" ? "ok" : "warn");
+        metric("SD SPACE", /^(READY|NEED 16 MIB FREE)$/.test(check.result) ?
+            Number(check.space).toLocaleString() + " MiB free" : "Check card");
+        metric("GPS", check.gps === "1" ? "Fix" : "Waiting");
+    }
+    if (hw) {
+        metric("ADV HEAP / MIN", kib(hw.heap) + " / " + kib(hw.minimum));
+        metric("BATTERY", +hw.mv ? (hw.mv/1000).toFixed(2) + " V" : "Unknown");
+        metric("NODE STORAGE", hw.ready ? "Ready" : "Unavailable", hw.ready ? "ok" : "warn");
+        metric("LONGEST FLUSH", +hw.flush ? (hw.flush/1000).toFixed(1) + " ms" : "No sample");
+    }
+    for (const r of rows) {
+        const card = add(el("nodes"), "article", "");
+        const header = add(card, "div", "", "row");
+        add(header, "h2", r.id === "5" ? "Auxiliary 5" : "C5 · Node " + r.id);
+        const tone = r.build === "MATCH" ? "ok" : ["--","CHECK","AUX"].includes(r.build) ? "cool" : "warn";
+        add(header, "span", r.build, "tag " + tone);
+        add(card, "p", guidance[r.build]);
+        const list = add(card, "dl", "");
+        const detail = (label,value,tone="") => {
+            const pair = add(list, "div", "");
+            add(pair, "dt", label);
+            add(pair, "dd", value, tone);
+        };
+        if (+r.error) detail("Update error", "E" + r.error, "warn");
+        detail("Link", !group.link ? "Idle" : +r.online ? "Online" : "No recent contact");
+        if (r.info) {
+            const d = r.info;
+            detail("Firmware", d.label);
+            detail("Uptime at reading", Math.floor(d.uptime_s/60) + " min " + d.uptime_s%60 + " s");
+            detail("Heap / minimum", kib(d.free) + " / " + kib(d.minimum));
+            detail("Reset code", d.reset);
+            detail("Report age at export", d.age_s + " s");
+        }
+        if (+r.health) {
+            const errors = Number(r.send_errors) + Number(r.drops) + Number(r.discarded);
+            detail("Errors / drops / discards", [r.send_errors,r.drops,r.discarded].join(" / "), errors ? "warn" : "");
+            detail("Retries", r.retries);
+        } else detail("Delivery counters", "No sample");
+    }
+}
+el("review").onclick = () => show(el("input").value, false);
+el("sample").onclick = () => show(sample, true);
+el("input").oninput = reset;
+el("clear").onclick = () => {
+    el("input").value = "";
+    reset();
+    el("input").focus();
+};
+</script>
+</body>
+</html>

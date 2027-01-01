@@ -37,6 +37,8 @@ jobs:
           python tools/package_firmware.py
           python -m pip install esptool==5.3.0
           python tests/test_release.py
+      - name: Check the handoff against the clean build and both configured versions
+        run: python tools/prepare_handoff.py
       - name: Stage the two verified downloads and their checksums
         if: github.event_name == 'release' || github.event_name == 'workflow_dispatch'
         id: bundle
@@ -64,9 +66,6 @@ jobs:
         run: |
           git status --short
           test -z "$(git status --porcelain)"
-      - name: Assemble the hardware handoff from the clean verified packages
-        if: github.event_name != 'release'
-        run: python tools/prepare_handoff.py
       - name: Retain the hardware handoff for seven days
         if: github.event_name != 'release'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -103,6 +102,8 @@ jobs:
       - run: bash tests/run-node-observations.sh
       - run: bash tests/run-wdg.sh
       - run: python3 tests/test_private_files.py
+      - run: python3 tests/test_handoff.py
+      - run: node tests/test_cluster_health.mjs
 
   publish:
     if: github.event_name == 'release' && github.event.action == 'published'
