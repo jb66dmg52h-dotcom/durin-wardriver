@@ -546,6 +546,10 @@ void advNodesService(bool capture) {
                 advanceUpdate(result >= CL_OTA_ERR_REQUEST ? result : static_cast<uint8_t>(CL_OTA_ERR_OFFSET));
             } else if ((updatePhase == UPDATE_BEGIN || updatePhase == UPDATE_DATA) &&
                        result == CL_OTA_READY) {
+                // Retire this request before draining more queued packets.
+                // A duplicate ACK in the same service pass belongs to this
+                // chunk, even if the next frame has not been sent yet.
+                updateRequestSeq = 0;
                 otaStatus.sent = next;
                 updatePhase = next < otaStatus.size ? UPDATE_DATA : UPDATE_END;
                 updateAttempts = 0;

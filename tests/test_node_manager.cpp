@@ -68,7 +68,7 @@ static cl_msg take(uint8_t id, uint8_t type) {
     assert(m.node == id && m.type == type);
     return m;
 }
-static void inject(cl_msg m) {
+static void inject(cl_msg m, unsigned copies = 1) {
     static uint32_t seq;
     m.cluster = clusterId;
     m.seq = ++seq;
@@ -77,7 +77,7 @@ static void inject(cl_msg m) {
     size_t n = cl_encode(&m, p.lmk, peerTag, data);
     assert(hostReceive && n);
     esp_now_recv_info_t rx{p.mac, nullptr};
-    hostReceive(&rx, data, int(n));
+    for (unsigned copy = 0; copy < copies; ++copy) hostReceive(&rx, data, int(n));
     advNodesService(false);
 }
 static void hello(uint8_t id, uint64_t boot, uint32_t caps = infoCaps) {
@@ -179,7 +179,9 @@ static void ack(const cl_msg &request, uint64_t boot, uint32_t offset) {
     m.length = 5;
     m.payload[0] = request.type == CL_OTA_END ? CL_OTA_COMPLETE : CL_OTA_READY;
     cl_put32(m.payload + 1, offset);
-    inject(m);
+    // The ADV drains up to four packets before issuing another request.
+    // An ACK already in that same drain cannot acknowledge the next chunk.
+    inject(m, 2);
 }
 
 static void selectedUpdate() {
@@ -227,6 +229,22 @@ static void selectedUpdate() {
     s = advNodesUpdateStatus();
     assert(!s.active && s.completed == 1 && !s.current && !s.failed && tx.empty());
     assert(row(1).firmware == NodeFirmware::Current && row(1).hasInfo);
+}
+
+static void duplicateEnd() {
+    // Resume a complete image that still needs its END request. Two END
+    // acknowledgements still require exactly one validated new boot.
+    assert(advNodesUpdateStart(image, sizeof(image), 1));
+    hello(1, 2);
+    inject(report(take(1, CL_SYNC), false));
+    ack(take(1, CL_OTA_BEGIN), 2, sizeof(image));
+    ack(take(1, CL_OTA_END), 2, sizeof(image));
+    auto s = advNodesUpdateStatus();
+    assert(s.verifying && !s.completed && !s.failed && tx.empty());
+    hello(1, 3);
+    inject(report(take(1, CL_SYNC)));
+    s = advNodesUpdateStatus();
+    assert(!s.active && s.completed == 1 && !s.failed && tx.empty());
 }
 
 static void updateFailuresAndRepeat() {
@@ -278,6 +296,7 @@ int main() {
     assert(!advNodesUpdateStart(image, sizeof(image), 5)); // Paired but auxiliary.
     inventory();
     selectedUpdate();
+    duplicateEnd();
     updateFailuresAndRepeat();
-    puts("Node manager PASS: passive inventory, targeted OTA, lost END, stale reports, offsets and skip");
+    puts("Node manager PASS: passive inventory, targeted OTA, duplicate ACKs, lost END, stale reports, offsets and skip");
 }
