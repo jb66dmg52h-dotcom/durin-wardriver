@@ -11,13 +11,14 @@ opening screen. If it flags the last trip, press **8** before starting another.
 
 | Key | Action |
 | --- | --- |
-| **1** Home | See current trip totals, node status, storage and GPS. **T** checks storage while stopped. |
+| **1** Home | See AP, node, BT, Mesh, duplicate, CSV and file totals plus GPS coverage. **T** checks storage while stopped. |
 | **R** / **S** | Start a new trip or stop and see the final totals. Wait for **FINISHING** to clear. |
 | **2** Nodes | Check which paired boards are online. |
 | **6** Settings | Toggle **TRIP BEEP** for optional warnings. Sound starts off. |
 | **5** WDG | Review upload results. **U** or **Enter** sends pending files. |
 | **4** Files | Select a log and press **H** for its local receipt. **E** ejects the card. |
 
+The activity line pulses when the CSV total rises. **8 Trip Stats** adds time, distance and the exact GPS row count.
 AP totals include node rows. GPS coverage is the share of CSV rows
 with a position. The WDG screen separates file results from row counts
 the service returned. Only WDG can confirm your score.

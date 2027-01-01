@@ -17,7 +17,8 @@ Build @BUILD@
     If the last trip needs review, press 8 first. Press 1 for Home.
     Press T and look for STORAGE READY. Recording stays stopped.
     On a controlled setup, press R and look for RECORDING.
-    AP ROWS includes NODE AP ROWS. GPS FIX means a current position.
+    AP ROWS includes the node count. Look for the moving line and
+    check that the totals stay readable. GPS FIX is the current fix.
     GPS ROWS shows the share of this trip's CSV rows with a position.
     If you see WRITE ALERT, stop and check the card.
 

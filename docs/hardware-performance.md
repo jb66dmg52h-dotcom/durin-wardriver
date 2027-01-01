@@ -12,12 +12,17 @@ Use a spare card and a controlled bench setup. No live upload is needed.
    any last-trip warning with **8**. **1** returns home. Press **T**.
    Confirm that **STORAGE READY** leaves the ADV
    stopped. Press **R** and check that the AP dashboard shows the current
-   trip. **AP ROWS** includes **NODE AP ROWS**. **GPS FIX** or **GPS WAIT**
+   trip. **AP ROWS** includes **INCL NODE AP**. Check that CSV rows
+   equal AP plus BT. With a buffered display the small line moves while
+   recording and pulses on a row increase. Values should update directly.
+   Check that sleep and wake restore live values and no scrolling is
+   required for the other counters. **GPS FIX** or **GPS WAIT**
    describes the current position status. **GPS ROWS** shows the share
    of CSV rows with a position. With no rows, coverage is unknown.
 2. Press **S** and let pending writes settle. **Trip Stats** opens
    automatically. Compare the totals with the dashboard, allowing for
-   node writes that finished after stop. Look for readable storage
+   node writes that finished after stop. Trip Stats shows the exact
+   GPS row count, duration, distance and coverage. Look for readable storage
    warnings and fresh counters at the start of the next trip. Expect
    **SAVED** after a clean stop. If any write fails, preserve the card and
    note **PARTIALLY SAVED** or **SAVE FAILED**. A damaged archive can show

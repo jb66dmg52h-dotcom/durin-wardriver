@@ -7,7 +7,29 @@
 using namespace drivePanel;
 using triplog::State;
 
+void animatedTotals() {
+    Motion motion;
+    const uint32_t start = UINT32_MAX - 200;
+    // The first displayed count is a baseline, not a burst of new writes.
+    assert(!motion.frame(start, 80, true).bars);
+    for (unsigned i = 0; i < 32; ++i) {
+        auto f = motion.frame(start + 125 * (i + 1), 81, true);
+        assert(f.x <= 82 && f.bars == (i < 5 ? 5 - i : 0));
+    }
+    assert(motion.frame(5000, 83, true).bars == 5);
+    assert(!motion.frame(5100, 0, true).bars);
+    assert(!motion.frame(5200, 99, false).bars && !motion.primed);
+    assert(!motion.frame(5400, 120, true).bars);
+    for (uint32_t i = 0; i < 2048; ++i) {
+        auto frame = motion.frame(8192 + i, 120, true);
+        assert(frame.x <= 82 && !frame.bars);
+        if (i == 0) assert(!frame.x);
+        if (i == 1024) assert(frame.x == 82);
+    }
+}
+
 int main() {
+    animatedTotals();
     Status s{false, false, true, false, true, false, false, false, true, 0, 4};
     triplog::Report r{};
     auto view = home(s, r);
@@ -22,7 +44,13 @@ int main() {
     r.values.bt = 2;
     r.values.rows = 30;
     r.values.gpsRows = 27;
+    r.values.mesh = 5;
+    r.values.duplicates = 17;
+    r.values.files = 1;
     view = home(s, r);
+    assert(!view.bluetooth && !strcmp(view.other, "2"));
+    assert(!strcmp(view.mesh, "5") && !strcmp(view.duplicates, "17"));
+    assert(!strcmp(view.rows, "30") && !strcmp(view.files, "1"));
     assert(!strcmp(view.value, "28") && !strcmp(view.fromNodes, "21"));
     assert(!strcmp(view.gps, "90%") && !strcmp(view.nodes, "4/4 NODES"));
     assert(!strcmp(view.label, "AP ROWS") && view.nodeTone == Tone::Good);
@@ -37,7 +65,9 @@ int main() {
     assert(home(s, r).stateTone == Tone::Fault);
     r.values.writeError = false;
     s.bluetooth = true;
-    assert(!strcmp(home(s, r).value, "2") && !strcmp(home(s, r).nodes, "SOLO"));
+    view = home(s, r);
+    assert(view.bluetooth && !strcmp(view.value, "2") && !strcmp(view.other, "28"));
+    assert(!strcmp(view.nodes, "SOLO") && !strcmp(view.rows, "30"));
     s.recording = s.bluetooth = false;
     r.state = State::Finishing;
     assert(strstr(home(s, r).hint, "Keep card"));
@@ -109,14 +139,17 @@ int main() {
                 report.historyError = bool(mask&256);
                 auto &t = report.values;
                 t.writeError = bool(mask&512);
-                t.nodes = t.gpsRows = t.rows = n;
+                t.nodes = t.gpsRows = t.rows = t.mesh = t.duplicates = t.files = n;
                 if (st.bluetooth) { t.bt = n; t.nodes = 0; }
                 else t.ap = n;
                 auto v = home(st, report);
                 assert(strlen(v.nodes) * 6 <= 98 && strlen(v.hint) <= 38);
-                assert(strlen(v.label) * 6 <= 140);
+                assert(strlen(v.label) * 6 <= 96);
                 assert(strlen(v.state) * (strlen(v.state) <= 11 ? 12 : 6) <= 136);
-                assert(strlen(v.value) == digits && digits * 6 * countSize(digits) <= 140);
+                assert(strlen(v.value) == digits && digits * 6 * countSize(digits) <= 96);
+                assert(strlen(v.rows) == digits && strlen(v.mesh) == digits);
+                assert(strlen(v.duplicates) == digits && strlen(v.files) == digits);
+                assert(strlen(v.other) <= 10 && strlen(v.rows) * 6 <= 60);
                 assert(!strcmp(v.gps, "100%") && strlen(v.fromNodes) <= 10);
                 ++cases;
             }

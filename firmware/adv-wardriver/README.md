@@ -6,7 +6,11 @@
 
 On **1 Home**, the large counter is the current trip while recording.
 When stopped, the last saved or recovered trip is labeled **LAST**.
-**NODE AP ROWS** is included in the AP total. **GPS ROWS** measures
+**INCL NODE AP** is part of the AP total. The other column shows the
+other mode, logged MeshCore messages, local duplicates, total CSV rows,
+GPS coverage and closed ADV files. The moving line pulses on increases
+in the CSV total. It stays still during write warnings or when the
+buffered display is unavailable. Counts remain exact. On Home, **GPS ROWS** measures
 position coverage across all saved CSV rows. **GPS FIX** shows the current
 status. **PAIRED** shows configured boards while the link is idle.
 **2 Nodes** shows individual links. C5 remains at 0.4.2.
@@ -67,7 +71,9 @@ On the dashboard use T to check, R to start, S to stop and P or Space to
 toggle. M and C remain mode shortcuts.
 The dashboard top bar shows a smoothed battery estimate from the ADV's GPIO10
 ADC and 2:1 divider. Empty/full calibration defaults are 3.30/4.10 V in config.h.
-On **8 Trip Stats**, press **S** to stop and wait for **FINISHING** to
+On **8 Trip Stats**, **GPS ROWS** gives the exact count alongside the
+other trip totals, with coverage shown next to the timer and distance.
+Press **S** to stop and wait for **FINISHING** to
 clear. Use **;** or **,** for older summaries and **.** or **/** for newer
 ones. **Enter** returns home. For support, see the optional
 [USB diagnostics](../../docs/adv-054.md).

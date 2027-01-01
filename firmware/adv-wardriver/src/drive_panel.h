@@ -101,14 +101,51 @@ struct View {
     const char *state = "STOPPED";
     Tone stateTone = Tone::Normal;
     const char *label = "AP ROWS";
+    bool bluetooth = false;
     char value[11]{}, fromNodes[11]{}, gps[6]{};
+    char other[11]{}, mesh[11]{}, duplicates[11]{}, rows[11]{}, files[11]{};
     const char *hint = "R start   T check   5 WDG";
     Tone hintTone = Tone::Normal;
 };
 
 inline unsigned countSize(size_t digits) {
-    return digits <= 4 ? 5 : digits <= 5 ? 4 : digits <= 7 ? 3 : 2;
+    return digits <= 4 ? 4 : digits <= 5 ? 3 : digits <= 8 ? 2 : 1;
 }
+
+// The animation stays in one 9-pixel display band. Actual totals are
+// never interpolated, even on the first frame, after sleep or on a reset.
+struct Frame {
+    uint8_t x = 0;
+    uint8_t bars = 0;
+};
+
+struct Motion {
+    uint32_t previous = 0;
+    uint32_t changed = 0;
+    bool primed = false;
+    bool pulse = false;
+
+    Frame frame(uint32_t now, uint32_t rows, bool animate) {
+        if (!animate) {
+            *this = {};
+            return {};
+        }
+        if (primed && rows > previous) {
+            changed = now;
+            pulse = true;
+        }
+        const uint32_t age = now - changed;
+        if (rows < previous || age >= 625) pulse = false;
+        previous = rows;
+        primed = true;
+        // A soft back-and-forth motion with a short tail after a write.
+        // Unsigned phase and age keep both animations continuous at wrap.
+        const unsigned phase = (now >> 7) & 15u;
+        const unsigned step = phase <= 8 ? phase : 16 - phase;
+        const unsigned x = (step * step * (24 - 2 * step) * 82 + 256) / 512;
+        return {uint8_t(x), uint8_t(pulse ? 5 - age / 125 : 0)};
+    }
+};
 
 inline View home(const Status &s, const triplog::Report &r) {
     using triplog::State;
@@ -118,6 +155,12 @@ inline View home(const Status &s, const triplog::Report &r) {
     const bool live = s.recording;
     const bool current = live || r.state == State::Finishing;
     const bool bt = current || empty ? s.bluetooth : t.bt && !t.ap;
+    v.bluetooth = bt;
+    snprintf(v.other, sizeof(v.other), "%lu", (unsigned long)(bt ? t.ap : t.bt));
+    snprintf(v.mesh, sizeof(v.mesh), "%lu", (unsigned long)t.mesh);
+    snprintf(v.duplicates, sizeof(v.duplicates), "%lu", (unsigned long)t.duplicates);
+    snprintf(v.rows, sizeof(v.rows), "%lu", (unsigned long)t.rows);
+    snprintf(v.files, sizeof(v.files), "%lu", (unsigned long)t.files);
     if (bt) v.label = current || empty ? "BT ROWS" : "LAST BT ROWS";
     else if (!current && !empty) v.label = "LAST AP ROWS";
     snprintf(v.value, sizeof(v.value), "%lu", (unsigned long)(bt ? t.bt : t.ap));

@@ -109,7 +109,6 @@ uint32_t observationCount = 0;
 uint32_t scanCount = 0;
 uint32_t bleScanCount = 0;
 uint32_t lastUiMs = 0;
-uint32_t lastDashboardFullUiMs = 0;
 uint32_t lastScanStartedMs = 0;
 uint32_t lastScanFinishedMs = 0;
 uint32_t lastBleScanStartedMs = 0;
@@ -166,7 +165,7 @@ bool uploadRequested = false;
 bool uploadRunning = false;
 bool uploadCancelRequested = false;
 uint32_t sdInitFrequencyHz = 0;
-bool dashboardAnimationPrimed = false;
+drivePanel::Motion dashboardMotion;
 bool displaySleeping = false;
 BMI270 imu;
 bool imuReady = false;
@@ -192,7 +191,6 @@ uint32_t bleScanTimeoutCount = 0;
 uint32_t bleResultProcessingStartedMs = 0;
 uint32_t lastBleResultProcessingMs = 0;
 uint32_t maxBleResultProcessingMs = 0;
-bool dashboardFrameDrawn = false;
 uint32_t activeGpsBaud = GPS_FALLBACK_BAUD;
 uint32_t activeLogFileOrdinal = 0;
 using WdgResult = wdg::Result;
@@ -1003,8 +1001,7 @@ void setDisplayAwake(bool awake) {
         float gx, gy, gz;
         sleepAccelValid = readImu(sleepAccelX, sleepAccelY, sleepAccelZ, gx, gy, gz);
         pickupMotionMs = pickupPoseMs = 0;
-        dashboardFrameDrawn = false;
-        dashboardAnimationPrimed = false;
+        dashboardMotion = {};
     }
 }
 
@@ -1152,10 +1149,8 @@ void beepShortChirp() {
 
 void invalidateUi() {
     displayBands.invalidate();
-    dashboardFrameDrawn = false;
-    dashboardAnimationPrimed = false;
+    dashboardMotion = {};
     lastUiMs = 0;
-    lastDashboardFullUiMs = 0;
 }
 
 void setScreen(UiScreen screen) {
@@ -1795,16 +1790,48 @@ void drawHome(const AdvNodesStatus &nodes) {
             sdReady && !sdFault ? COLOR_GREEN : COLOR_RED);
     advText(184, 23, status.gps ? "GPS FIX" : "GPS WAIT", status.gps ? COLOR_GREEN : COLOR_ORANGE);
 
-    gfx->fillRect(4, 37, 140, 76, COLOR_PANEL);
-    const size_t digits = strlen(view.value);
+    // Keep every trip counter visible. The left tile follows the selected
+    // mode. The right column always includes the other mode's row count.
+    const uint16_t accent = view.bluetooth ? COLOR_BT_ACCENT : COLOR_AP_ACCENT;
+    const uint16_t second = view.bluetooth ? COLOR_AP_ACCENT : COLOR_BT_ACCENT;
+    gfx->fillRect(4, 37, 102, 78, COLOR_PANEL);
+    gfx->fillRect(4, 37, 3, 12, accent);
+    advText(55 - 3 * int(strlen(view.label)), 41, view.label, COLOR_WHITE);
+    const int digits = strlen(view.value);
     const int scale = drivePanel::countSize(digits);
-    const uint16_t accent = status.bluetooth ? COLOR_BT_ACCENT : COLOR_AP_ACCENT;
-    advText(74 - 3 * int(strlen(view.label)), 44, view.label, COLOR_WHITE);
-    advText(74 - 3 * scale * int(digits), 83 - 4 * scale, view.value, accent, scale);
-    advText(154, 41, "NODE AP ROWS", COLOR_TEXT_MUTED);
-    advText(154, 54, view.fromNodes, COLOR_WHITE, strlen(view.fromNodes) <= 6 ? 2 : 1);
-    advText(154, 79, "GPS ROWS", COLOR_TEXT_MUTED);
-    advText(154, 91, view.gps, COLOR_WHITE, 2);
+    advText(55 - 3 * scale * digits, 66 - 4 * scale, view.value, accent, scale);
+
+    // All moving pixels are in strip 9 (y 81..89). Low-memory direct
+    // drawing, faults and stopped trips use the same static divider.
+    const bool animate = uiCanvas && status.recording && view.stateTone == drivePanel::Tone::Good;
+    const auto motion = dashboardMotion.frame(lastUiMs, report.values.rows, animate);
+    gfx->fillRect(10, 85, 90, 1, COLOR_DARK_GRAY);
+    if (animate) {
+        gfx->fillRect(10 + motion.x, 84, 8, 3, accent);
+        gfx->fillRect(12 + motion.x, 84, 4, 3, COLOR_WHITE);
+        for (int i = 0; i < motion.bars; ++i) {
+            // Expand the pulse symmetrically inside the activity track.
+            gfx->fillRect(49 - i * 6, 83 + i / 2, 3, 6 - i, accent);
+            gfx->fillRect(58 + i * 6, 83 + i / 2, 3, 6 - i, accent);
+        }
+    }
+    advText(55 - (view.bluetooth ? 21 : 36), 91,
+            view.bluetooth ? "NODE AP" : "INCL NODE AP", COLOR_WHITE);
+    const int nodeScale = strlen(view.fromNodes) <= 8 ? 2 : 1;
+    advText(55 - 3 * nodeScale * int(strlen(view.fromNodes)), 107 - nodeScale * 4,
+            view.fromNodes, COLOR_AP_ACCENT, nodeScale);
+
+    const char *labels[] = {view.bluetooth ? "AP ROWS" : "BT ROWS", "MESH", "DUPES",
+                            "CSV ROWS", "GPS ROWS", "FILES"};
+    const char *values[] = {view.other, view.mesh, view.duplicates, view.rows, view.gps, view.files};
+    const uint16_t colors[] = {second, COLOR_CYAN, COLOR_ORANGE, COLOR_WHITE, COLOR_CYAN, COLOR_WHITE};
+    for (int i = 0; i < 6; ++i) {
+        const int y = 40 + 13 * i;
+        if (!(i & 1)) gfx->fillRect(110, y - 2, 127, 12, COLOR_PANEL);
+        gfx->fillRect(111, y, 2, 7, colors[i]);
+        advText(117, y, labels[i], COLOR_WHITE);
+        advText(235 - 6 * int(strlen(values[i])), y, values[i], colors[i]);
+    }
     const bool warn = status.recording && view.hintTone != drivePanel::Tone::Fault && !report.historyError;
     if (warn && tripWarning == driveAlerts::Warning::Battery)
         advText(5, 121, "Low battery   Connect power   S stop", COLOR_ORANGE);
@@ -1858,17 +1885,26 @@ void drawTripStats() {
     advText(5, 20, result.title, driveTone(result.tone), 2);
     advText(208, 24, String(report.slot) + "/" + report.count, COLOR_TEXT_MUTED);
 
-    const bool btOnly = s.bt && !s.ap;
-    advText(5, 38, String(btOnly ? "BT ROWS " : "AP ROWS ") + (btOnly ? s.bt : s.ap),
-            btOnly ? COLOR_BT_ACCENT : COLOR_AP_ACCENT, 2);
-    advText(5, 62, String("Node AP ") + s.nodes + (btOnly ? "  AP " : "  BT ") + (btOnly ? s.ap : s.bt), COLOR_WHITE);
-    advText(5, 76, String("GPS rows ") + (s.rows ? String(triplog::gpsPercent(s)) + "%" : String("--")) +
-            "   Files " + s.files, COLOR_WHITE);
+    // Two columns leave room for exact 10-digit totals on a 240px LCD.
+    const char *labels[] = {"AP ROWS", "NODE AP", "BT ROWS", "MESH",
+                            "CSV ROWS", "GPS ROWS", "DUPES", "FILES"};
+    const uint32_t values[] = {s.ap, s.nodes, s.bt, s.mesh, s.rows, s.gpsRows, s.duplicates, s.files};
+    for (int i = 0; i < 8; ++i) {
+        const int x = i < 4 ? 5 : 124;
+        const int y = 40 + 12 * (i % 4);
+        if (!(i & 1)) gfx->fillRect(x - 2, y - 2, 116, 12, COLOR_PANEL);
+        char value[11];
+        snprintf(value, sizeof(value), "%lu", (unsigned long)values[i]);
+        advText(x, y, labels[i], COLOR_WHITE);
+        advText(x + 111 - int(strlen(value)) * 6, y, value,
+                i <= 1 ? COLOR_AP_ACCENT : i == 2 ? COLOR_BT_ACCENT : COLOR_CYAN);
+    }
     char elapsed[16];
     snprintf(elapsed, sizeof(elapsed), "%02lu:%02lu:%02lu",
              (unsigned long)(s.seconds / 3600), (unsigned long)(s.seconds / 60 % 60),
              (unsigned long)(s.seconds % 60));
-    advText(5, 90, String(elapsed) + "    " + String(s.meters / 1000.0, 2) + " km", COLOR_WHITE);
+    advText(5, 91, String(elapsed) + "  " + String(s.meters / 1000.0, 2) + " km", COLOR_WHITE);
+    advText(184, 91, s.rows ? String("GPS ") + triplog::gpsPercent(s) + "%" : String("GPS --"), COLOR_CYAN);
     const bool browse = !live && !finishing && report.count > 1;
     advText(5, 105, result.detail, driveTone(result.tone));
     advText(5, 120, live ? "S stop   ENTER home" :
@@ -1881,7 +1917,8 @@ void drawTripStats() {
 void refreshUi(bool force) {
     if (displaySleeping)
         return;
-    if (!force && millis() - lastUiMs < UI_REFRESH_MS)
+    const bool moving = uiCanvas && wardriveStarted && !pageMenuOpen && activeScreen == SCREEN_DASHBOARD;
+    if (!force && millis() - lastUiMs < (moving ? DASHBOARD_ANIMATION_MS : UI_REFRESH_MS))
         return;
     lastUiMs = millis();
     updateBattery();
@@ -2398,7 +2435,6 @@ void initDisplay() {
     bool displayOk = lcd->begin(20000000);
     if (displayOk) restoreUiFramebuffer();
     lcd->invertDisplay(false); // IPS=true makes this send INVON (library XOR convention).
-    dashboardFrameDrawn = false;
     gfx->fillScreen(COLOR_BLACK);
     Serial.printf("ADV display mode=0 clock=20MHz begin=%s backlight=%d\n",
                   displayOk ? "ok" : "failed", digitalRead(PIN_LCD_BL));
@@ -2413,7 +2449,6 @@ void releaseUiFramebuffer() {
     delete uiCanvas;
     displayBands.invalidate();
     uiCanvas = nullptr;
-    dashboardFrameDrawn = false;
     Serial.printf("UI framebuffer released heap=%lu largest=%lu\n",
                   static_cast<unsigned long>(ESP.getFreeHeap()),
                   static_cast<unsigned long>(ESP.getMaxAllocHeap()));
@@ -2437,7 +2472,6 @@ void restoreUiFramebuffer() {
     // deterministic palette CRC without reading uninitialized storage.
     memset(uiCanvas->getColorIndex(), 0, COLOR_IDX_SIZE * sizeof(uint16_t));
     gfx = uiCanvas;
-    dashboardFrameDrawn = false;
     invalidateUi();
     Serial.printf("UI framebuffer restored heap=%lu largest=%lu\n",
                   static_cast<unsigned long>(ESP.getFreeHeap()),
@@ -3171,6 +3205,7 @@ void startWardrive() {
     trip = TripTrack{};
     trip.startedMs = millis();
     trip.startAp = totalApCount;
+    dashboardMotion = {};
     tripAlerts.reset();
     tripWarning = driveAlerts::Warning::None;
     trips.begin(SD, tripSample());
@@ -6174,7 +6209,6 @@ void dumpSdToSerial() {
     esp_log_level_set("vfs_fat", ESP_LOG_ERROR);
     uploadMode = false;
     meshRadioResume(true);
-    dashboardFrameDrawn = false;
     refreshUi(true);
 }
 
@@ -6245,7 +6279,6 @@ void runSdSelfTest() {
     bool removed = SD.remove(SD_TEST_PATH);
     Serial.printf("cleanup=%s\n", removed ? "ok" : "fail");
     uploadMode = false;
-    dashboardFrameDrawn = false;
     refreshUi(true);
     Serial.println("--- END SD SELF TEST ---");
 }
