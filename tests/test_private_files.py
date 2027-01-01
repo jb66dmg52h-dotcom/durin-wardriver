@@ -9,6 +9,7 @@ private = {
     "CL00000001.CSV", "MESH_001.MCL", "MESH_001.WDG", "N1_example.ACK",
     "CL00000001.CSV.WDG", "MESH_001.MCL.WDG", "DURIN.WAL", "partitions.csv",
 }
+private |= {f"DURIN{slot}{side}.TRP" for slot in range(4) for side in "AB"}
 private |= {f"local/{name.lower()}" for name in private}
 private |= {name.upper() for name in private}
 private.add("firmware/adv-wardriver/private.CSV")

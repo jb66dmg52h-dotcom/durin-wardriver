@@ -1,5 +1,21 @@
 # SD storage
 
+## Cardputer ADV application
+
+The ADV uses `/wardrive` for logs and [WDG receipts](adv-051.md).
+[ADV 0.52](adv-052.md) also keeps up to four pairs of 64-byte trip
+summary files on the card root. These contain aggregate totals, an
+ordering number and a checksum. The ADV verifies each new copy before
+using it. Recovery reads the most recent valid copy and leaves the
+device stopped. A damaged or missing checkpoint can lose recent totals.
+
+**Delete All** on the Files screen leaves these summaries in place.
+Before sharing a card, check the root for the summary pairs and for
+private settings. Removing a summary does not remove logs or settings.
+See [trip history and safe removal](adv-052.md#how-recovery-works).
+
+## Original native-IDF master
+
 The ADV slot uses SPI3: CS12, MOSI14, CLK40, MISO39, 10 MHz. The display uses
 SPI2. The LoRa cap shares the SD wires but its CS5 stays high and reset3 stays low.
 The firmware mounts FAT media with formatting disabled. This build's FatFs has

@@ -15,6 +15,10 @@ Mark each PASS / FAIL / SKIPPED. Add the displayed result or reason.
 [       ] Missing SD prevents a start
 [       ] Reinserted card passes T
 [       ] R starts and S stops on the controlled test setup
+[       ] 8 Trip Stats shows LIVE, then COMPLETE after stopping
+[       ] Normal restart stays stopped and restores the final totals
+[       ] Older and newer trips are selectable, if available
+[       ] Optional !TRIP follows the selection and Enter returns home
 [       ] Under 16 MiB free prevents a start, if tested
 [       ] Keyboard, display sleep and wake
 [       ] Node storage ready and pairing retained
@@ -31,7 +35,13 @@ Mark each PASS / FAIL / SKIPPED. Add the displayed result or reason.
 [       ] While stopped, H in 4 Files opens history and H returns
 [       ] Same local receipt status after restart, if available
 
-History status before and after restart (labels only)
+Trip state before and after restart
+Seconds from S to COMPLETE, or display message if it failed
+Optional ADV_TRIP lines only, before and after restart
+Before
+After
+
+Upload history status before and after restart (labels only)
 Omit filenames, job IDs, raw replies and account details.
 
 Selected node ID and version before update

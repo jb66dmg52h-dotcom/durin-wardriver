@@ -81,6 +81,32 @@ serial output can contain private information.
 | `keypad`, `polls`, `errors`, `overflows`, `recoveries` | Ready state, serviced polls, runtime I/O errors, FIFO overflows and successful reinitializations. |
 | `writer`, `inbox` | ADV 0.49 node writer task and receive queue initialization. Use `!CHECK` while stopped to test storage. |
 
+## ADV 0.52 trip summary check
+
+Use the controlled bench setup, a spare SD card and stable power. No
+account, upload or intentional interruption is required.
+
+1. During the normal start and stop check, open **8 Trip Stats**. Expect
+   **LIVE** and an advancing timer. Allow at least 30 seconds with storage
+   available. Press **S** and time how long it takes to show **COMPLETE**.
+   Let **FINISHING** clear before switching off. If you see **NOT SAVED**,
+   copy the totals before restarting and record the failure.
+2. Compare `!TRIP` before and after a normal restart with the same card.
+   Expect a stopped boot, the same final totals and no storage warnings
+   on a healthy card. Record `write_error` and `history_error` separately.
+   A saved summary alone cannot certify that every log write succeeded.
+3. If several trips are available, browse older and newer summaries.
+   Check that `!TRIP` follows the selection, then reports the newest
+   after **Enter**. With five completed trips, only the newest four
+   should remain. See the [field definitions](adv-052.md).
+
+**Optional recovery trial on an expendable setup only.** Use a card with
+no valuable data and a known recovery path. After a checkpoint, simulate
+loss of power during a trip, away from any firmware update. Confirm a
+stopped boot and **INTERRUPTED** with the last valid totals. A busy card
+can leave a larger gap than the nominal 30 seconds. Record the displayed
+state and aggregate totals only. Skip this trial for routine handoffs.
+
 ## ADV 0.51 upload history check
 
 Use a spare SD card. While stopped, open **4 Files** and press **H** on
@@ -90,7 +116,7 @@ log during this test. For a held CSV, leave **V** for a separate online
 check with the account owner. Record only status labels and any screen
 or storage problems. See the [history guide](adv-051.md).
 
-## ADV 0.50 and 0.51 cluster check
+## Cluster check from ADV 0.50 onward
 
 Use **2 Nodes → I** before any update. Compare the [node detail
 screen](adv-050.md) with `!NODE_STATUS` before and after each test.
@@ -126,5 +152,6 @@ other peers stay unchanged before using **A**.
    settings. A USB input meter alone cannot see short dips at each node.
 
 Run `bash tests/run-hardware.sh` for the simulated display, keypad and boot
-decisions. Run `python tools/build.py` for the real image and layout checks.
+decisions and trip recovery tests. Run `python tools/build.py` for the
+real image and layout checks.
 Neither command needs a connected board.

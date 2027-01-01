@@ -5,7 +5,8 @@ The original native-IDF master and prior artifacts remain as a fallback.
 
 ## Operation
 
-**ADV 0.51** adds [persistent upload history](../../docs/adv-051.md).
+**ADV 0.52** adds [trip summaries and recovery](../../docs/adv-052.md)
+and keeps [0.51 upload history](../../docs/adv-051.md).
 The C5 stays on 0.4.2 and uses the same [node controls](../../docs/adv-050.md).
 
 The ADV boots stopped. Press **T** on the dashboard to check the SD card,
@@ -62,12 +63,25 @@ On the dashboard use T to check, R to start, S to stop and P or Space to
 toggle. M and C remain mode shortcuts.
 The dashboard top bar shows a smoothed battery estimate from the ADV's GPIO10
 ADC and 2:1 divider. Empty/full calibration defaults are 3.30/4.10 V in config.h.
+On **8 Trip Stats**, press **S** to stop and wait for **FINISHING** to
+clear. Use **;** or **,** for older summaries and **.** or **/** for newer
+ones. **Enter** returns home. Send `!TRIP` with a newline for the selected
+summary, or the latest one from another screen. Copy only the `ADV_TRIP`
+line into the bench report.
+
+The last four saved trips are kept on the SD card. The ADV saves totals
+at start, about every 30 seconds when storage is available, and after
+pending node writes finish at stop. **INTERRUPTED** marks a recovered
+checkpoint. **NOT SAVED** means the final totals are available only in
+memory. See [storage and privacy](../../docs/adv-052.md#how-recovery-works)
+before ejecting or moving a card.
+
 On **4 Files**, use **;** or **,** for the previous item and **.** or
 **/** for the next. **U** uploads and **D** deletes after Enter confirms.
 Tab cancels. **E** flushes and unmounts. Always eject before removing the card.
 
 While stopped, press **H** to open the selected file's history. **V** checks
-a held 0.51 CSV online. **S** cancels the check. Press **H** to go back.
+an eligible held CSV online. **S** cancels the check. Press **H** to go back.
 
 C enables encrypted ESP-NOW using the existing cluster/lab_v1 NVS pairing.
 Without pairing it stays solo. ADV listens on home channel 6 in cluster mode;

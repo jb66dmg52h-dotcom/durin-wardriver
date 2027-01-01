@@ -33,7 +33,17 @@ Use a spare SD card and keep your known-good firmware and settings.
     Power down before removing the card. Start without the card. Press T
     and then R. Expect NO SD CARD and no recording. Power down, put the
     card back, boot and retry T. With your spare card and a controlled
-    test setup, press R and then S. Confirm that the ADV returns to rest.
+    test setup, press R. Open 8 Trip Stats and check for LIVE. After at
+    least 30 seconds press S. Allow any FINISHING state to clear. Expect
+    COMPLETE. Copy the final totals, especially if NOT SAVED appears.
+    If using USB, send !TRIP and save the ADV_TRIP line before restart.
+
+    After a normal restart, confirm the ADV stays stopped. Open 8 and
+    compare totals. With multiple trips, use ; or , for older and . or /
+    for newer. Enter returns home. Repeat !TRIP for the displayed summary
+    on 8 or the latest elsewhere. Copy only ADV_TRIP lines for this check.
+    No deliberate power loss is needed.
+
     A near-full spare card should refuse to start when below 16 MiB free.
     Skip that case if you do not already have a suitable spare.
 
@@ -84,6 +94,7 @@ Use a spare SD card and keep your known-good firmware and settings.
     coordinates, SD contents or credentials. Use the field guide for
     receipt recovery and the OTA guide for any unexpected update result.
 
+    Trip guide   @BASE@/docs/adv-052.md
     WDG history  @BASE@/docs/adv-051.md
     Nodes guide  @BASE@/docs/adv-050.md
     SD guide     @BASE@/docs/adv-049.md

@@ -434,7 +434,9 @@ static void deliveryAck(unsigned i,uint32_t seq,uint64_t session,NodeResult outc
     cl_msg ack={}; ack.type=CL_ACK; ack.session=session; ack.ack=seq; ack.length=2;
     ack.payload[0]=CL_DELIVERY_VERSION; ack.payload[1]=outcome; send(i,ack);
 }
-void advNodesService(bool capture) {
+// Let a pending trip summary account for completed rows before a newly
+// received job can refill the same slot. This poll never waits for SD I/O.
+void advNodesDrainWrites() {
     NodeWrite done;
     while(nodeWriterPoll(done)) {
         unsigned i=done.peer;
@@ -447,6 +449,10 @@ void advNodesService(bool capture) {
            peers[i].session==done.session)
             deliveryAck(i,done.seq,done.session,(NodeResult)done.result);
     }
+}
+
+void advNodesService(bool capture) {
+    advNodesDrainWrites();
     if (!status.enabled) return;
     static uint32_t lastDeliveryLog;
     if(millis()-lastDeliveryLog>=10000) {

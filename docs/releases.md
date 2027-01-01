@@ -12,7 +12,7 @@ compiled firmware for 8 MiB boards.
 
 Already have paired C5s with the [OTA bootstrap](node-ota.md)? Install the
 new ADV, stop recording and open **2 Nodes**. Use **I** for inventory.
-With ADV 0.50 and 0.51, **U** prompts for the selected C5 and **A** for
+From ADV 0.50 onward, **U** prompts for the selected C5 and **A** for
 the whole base group. Confirm the target with **Enter**. Older ADV builds use U
 for the entire group.
 Keep all boards powered until **VERIFIED**. A full progress bar only confirms
@@ -21,12 +21,18 @@ Reinstalling the C5 USB package resets the active slot to the factory image.
 The downloads contain no pairing keys. See the [provisioning guide](build-and-provision.md)
 for initial setup.
 
-**ADV 0.51** can run with existing 0.4.1 nodes. Install C5 0.4.2 over
+**ADV 0.52** adds [trip summaries and recovery](adv-052.md) on the ADV.
+Open **8 Trip Stats** for the latest totals or use `!TRIP` over USB.
+The ADV still boots stopped. An interrupted summary shows only the last
+valid checkpoint. Keep the SD card and its receipts.
+
+Existing 0.4.1 nodes can stay installed. Install C5 0.4.2 over
 the air to enable [read-only firmware and health reports](adv-050.md).
-Keep the SD card and its receipts. Use the [pre-drive checks](adv-049.md)
+Use the [pre-drive checks](adv-049.md)
 and the [0.51 upload history guide](adv-051.md). While stopped, open
 **4 Files**, select a log and press **H** to read its history offline.
-**V** checks a held 0.51 CSV online without uploading it again.
+**V** checks a held CSV with a 0.51 or newer receipt online without
+uploading the file again.
 
 ## Install over USB
 
@@ -64,8 +70,11 @@ lines locally in a browser. Return only the completed **REPORT.txt**.
 Before editing it, verify the extracted files against **SHA256SUMS.txt**
 from the root of the handoff, for example with `sha256sum -c SHA256SUMS.txt`.
 
-For the 0.51 bench check, use **H** only. No account or live WDG request
-is needed. Leave job IDs, filenames and raw replies out of the report.
+Compare the stopped summary on **8 Trip Stats** before and after a normal
+restart. Copy only the requested diagnostic lines, including `ADV_TRIP`
+if available. For the upload history check, use **H** only. No account
+or live WDG request is needed. Leave job IDs, filenames and raw replies
+out of the report.
 
 For a local handoff run `python tools/prepare_handoff.py` after the three
 packaging checks below. It reads the clean, verified ZIPs from

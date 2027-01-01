@@ -4,11 +4,22 @@ Public source for the Durin standalone-first passive wardriver: Cardputer ADV
 master, ESP32-C5 nodes, GNSS, SD logging, Wi-Fi/BLE capture, ESP-NOW clustering,
 and receive-only MeshCore support.
 
-## ADV 0.51 and C5 0.4.2
+## ADV 0.52 and C5 0.4.2
+
+**Trip Stats now survives a restart.** Press **8** to see live totals or
+review the last four saved trips. While stopped, **;** opens an older
+trip and **.** opens a newer one. Send `!TRIP` over USB for a single
+line of totals without coordinates, filenames, device IDs or credentials.
+
+If the power fails, the ADV stays stopped. **INTERRUPTED** shows the
+last valid checkpoint. Newer rows may be missing from the summary.
+See the [0.52 trip guide](docs/adv-052.md) for storage warnings and recovery.
+
+### WDG upload history
 
 **Check an upload without sending it again.** Stop with **S**, open
 **4 Files**, select the log and press **H** for local receipt history.
-For a held 0.51 CSV, **V** checks the latest five WDG uploads online.
+For an eligible held CSV, **V** checks the latest five WDG uploads online.
 A missing or uncertain match leaves the file on hold. Keep the log and
 its `.WDG` marker together. Read the [0.51 guide](docs/adv-051.md)
 before retrying an interrupted upload.
@@ -16,7 +27,7 @@ before retrying an interrupted upload.
 ### Cluster maintenance
 
 The C5 version is unchanged from ADV 0.50. No node update is needed for
-the new history screen.
+trip summaries or upload history.
 
 Install the ADV first. Stop with **S**, open **2 Nodes** and press **I**
 for a read-only inventory. Select a node with **;** or **.** and press

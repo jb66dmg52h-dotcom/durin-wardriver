@@ -11,6 +11,13 @@ c++ -std=c++17 -Wall -Wextra -Werror -g -fsanitize=address,undefined \
   tests/test_writer_start.cpp -o tests/build/test_writer_start
 tests/build/test_writer_start
 
+for test in trip_archive trip_session; do
+  c++ -std=c++17 -Wall -Wextra -Werror -g -fsanitize=address,undefined \
+    -Ifirmware/adv-wardriver/src -Itests/node-writer-host \
+    "tests/test_${test}.cpp" -o "tests/build/test_${test}"
+  "tests/build/test_${test}"
+done
+
 # Link the real node manager and protocol against a clock, inbox and fake peers.
 flags=(-Wall -Wextra -Werror -g -fsanitize=address,undefined -Icomponents/cluster_protocol/include)
 cc -std=c11 "${flags[@]}" -c components/cluster_protocol/cluster.c \

@@ -1,11 +1,13 @@
 # Project handoff for local work
 
-For **ADV 0.51 and C5 0.4.2**, start with the
-[hardware handoff](docs/releases.md#hardware-handoff), [upload history guide](docs/adv-051.md),
+For **ADV 0.52 and C5 0.4.2**, start with the
+[hardware handoff](docs/releases.md#hardware-handoff), [trip guide](docs/adv-052.md),
+[upload history guide](docs/adv-051.md),
 [node controls](docs/adv-050.md) and [roadmap](docs/roadmap.md).
 C5 0.4.2 users need only the ADV update. Use one accessible node for
-the first OTA if upgrading older nodes. Test the local Files screen
-offline first. Leave held files and their markers together. Keep logs,
+the first OTA if upgrading older nodes. Check **8 Trip Stats** before
+and after a normal restart. Compare the `ADV_TRIP` lines and check
+**4 Files → H** offline. Leave held files and their markers together. Keep logs,
 job IDs and credentials out of the report.
 The original phase-zero notes below describe the native-IDF reference
 master. The [ADV application](firmware/adv-wardriver/README.md) has its own

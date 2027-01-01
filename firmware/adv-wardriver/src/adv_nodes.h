@@ -36,6 +36,7 @@ bool advNodesCheckStorage();
 bool advNodesRestoreConfigBase64(const char *encoded);
 bool advNodesRestoreAuxBase64(const char *encoded);
 bool advNodesSet(bool enabled);
+void advNodesDrainWrites();
 void advNodesService(bool capture);
 bool advNodesCanScan(uint32_t dwellMs);
 void advNodesReturnHome();

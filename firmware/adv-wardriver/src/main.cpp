@@ -27,6 +27,8 @@
 #include "display_bands.h"
 #include "adv_keypad.h"
 #include "drive_check.h"
+#include "trip_archive.h"
+#include "trip_session.h"
 #include "axon_detector.h"
 #include "config.h"
 #include "node_writer.h"
@@ -253,29 +255,23 @@ String settingsPassword;
 String settingsEditValue;
 String settingsNotice;
 
-struct TripStats {
-    bool active = false;
-    bool available = false;
-    uint32_t startedMs = 0;
-    uint32_t stoppedMs = 0;
-    uint32_t rows = 0;
-    uint32_t gpsRows = 0;
-    uint32_t files = 0;
-    uint32_t startAp = 0;
-    uint32_t startBt = 0;
-    uint32_t startNodeRows = 0;
-    uint32_t startNodeDuplicates = 0;
-    uint32_t startMeshRows = 0;
-    uint32_t startDuplicates = 0;
-    uint32_t lastTrackMs = 0;
-    double distanceMeters = 0;
-    double lastLatitude = 0;
-    double lastLongitude = 0;
+// Raw track points live only in RAM while a trip is active.
+struct TripTrack {
+    uint32_t startedMs = 0, startAp = 0, lastTrackMs = 0;
+    double distanceMeters = 0, lastLatitude = 0, lastLongitude = 0;
     bool hasTrackPoint = false;
-    String lastFile;
-};
+} trip;
 
-TripStats trip;
+triplog::Session<triplog::Archive> trips;
+
+uint64_t tripTimeMs() { return uint64_t(esp_timer_get_time()) / 1000; }
+
+triplog::Sample tripSample() {
+    uint32_t distance = trip.distanceMeters >= UINT32_MAX ? UINT32_MAX :
+                        uint32_t(trip.distanceMeters + 0.5);
+    return {tripTimeMs(), meshRadioStatus().logged,
+            duplicateApCount + duplicateBtCount + advNodesStatus().duplicates, distance};
+}
 
 // Revisit the three non-overlapping 2.4 GHz channels more often while still
 // sweeping every North American channel. This is tuned for a moving receiver.
@@ -1163,6 +1159,7 @@ void setScreen(UiScreen screen) {
     }
     showDriveCheck = false;
     historyPanel.open = false;
+    trips.newest();
     confirmNodeUpdate = showNodeDetail = false;
     nodeNotice = nullptr;
     if (activeScreen == SCREEN_STORAGE && screen != SCREEN_STORAGE &&
@@ -1206,6 +1203,7 @@ void ejectStorage() {
     storageIndexRunning = storageIndexStartPending = false;
     SD.end();
     sdReady = false;
+    trips.clear();
     setStorageNotice("SAFE TO REMOVE SD");
     Serial.println("SD flushed, closed, unmounted");
 }
@@ -1492,6 +1490,12 @@ void serviceButtons() {
         checkDrive(true);
         return;
     }
+    if (activeScreen == SCREEN_TRIP_STATS && !wardriveStarted &&
+        (key == ';' || key == ',' || key == '.' || key == '/')) {
+        trips.browse(key == ';' || key == ',');
+        refreshUi(true);
+        return;
+    }
     if (activeScreen == SCREEN_TRIP_STATS && key == '\r')
         setScreen(SCREEN_DASHBOARD);
     else if (key >= '1' && key <= '8')
@@ -1758,6 +1762,41 @@ void drawUploadHistory() {
             panel.verifiable() ? "V verify online    H back" : "H back", COLOR_CYAN);
 }
 
+void drawTripStats() {
+    using triplog::State;
+    const auto report = trips.report(tripSample());
+    const auto &s = report.values;
+    if (report.state == State::Empty) {
+        advText(5, 30, "NO TRIPS", COLOR_CYAN, 2);
+        advText(5, 63, !sdReady ? "No SD card mounted" :
+                report.historyError ? "Check trip history on SD" : "R starts a new trip",
+                report.historyError || !sdReady ? COLOR_ORANGE : COLOR_WHITE);
+        advText(5, 118, "ENTER home", COLOR_TEXT_MUTED);
+        return;
+    }
+    bool live = report.state == State::Live;
+    bool warning = report.historyError || s.writeError || report.state == State::Interrupted;
+    String title = report.state == State::Unsaved ? "NOT SAVED" : triplog::label(report.state);
+    title += String("  ") + report.slot + "/" + report.count;
+    if (report.historyError) title += "  CHECK TRIPS";
+    if (s.writeError) title += "  SD ERR";
+    advText(5, 21, title, warning ? COLOR_ORANGE : live ? COLOR_MAGENTA : COLOR_CYAN);
+    char elapsed[16];
+    snprintf(elapsed, sizeof(elapsed), "%02lu:%02lu:%02lu",
+             (unsigned long)(s.seconds / 3600), (unsigned long)(s.seconds / 60 % 60),
+             (unsigned long)(s.seconds % 60));
+    advText(5, 36, elapsed, COLOR_WHITE, strlen(elapsed) <= 10 ? 2 : 1);
+    advText(139, 40, String(s.meters / 1000.0, 2) + " km", COLOR_CYAN);
+    advText(5, 58, String("AP ") + s.ap + "    BT " + s.bt, COLOR_AP_ACCENT);
+    advText(5, 72, String("NODE AP ") + s.nodes + "   MESH " + s.mesh, COLOR_BT_ACCENT);
+    advText(5, 86, String("ROWS ") + s.rows + "   GPS " +
+            (s.rows ? String(triplog::gpsPercent(s)) + "%" : String("-")));
+    advText(5, 100, String("FILES ") + s.files + "   DUP " + s.duplicates);
+    advText(5, 119, live ? "S stop   TAB next" :
+            report.state == State::Finishing ? "Saving pending rows..." :
+            report.count > 1 ? "; older  . newer  ENTER home" : "ENTER home   R start", COLOR_TEXT_MUTED);
+}
+
 void refreshUi(bool force) {
     if (displaySleeping)
         return;
@@ -1880,8 +1919,12 @@ void refreshUi(bool force) {
             advText(4 + (153 - static_cast<int>(rateText.length()) * 6) / 2, 122, rateText,
                     COLOR_TEXT_MUTED);
         }
-        if (!wardriveStarted)
-            advText(12, 120, "T check    R start", COLOR_CYAN);
+        if (!wardriveStarted) {
+            const char *hint = trips.finishing() ? "8 finishing" :
+                               trips.historyError() ? "8 check trips" :
+                               trips.interrupted() ? "8 interrupted" : "T check    R start";
+            advText(12, 120, hint, trips.interrupted() || trips.historyError() ? COLOR_ORANGE : COLOR_CYAN);
+        }
         advText(176, 50, "SATS", COLOR_MAGENTA, 2);
         uint8_t satsSize = ui_counter_text_size(sats.length());
         advText(164 + (73 - static_cast<int>(sats.length()) * 6 * satsSize) / 2, 79, sats,
@@ -2052,44 +2095,7 @@ void refreshUi(bool force) {
             advText(5, 123, prompt.substring(0, 39), COLOR_TEXT_MUTED);
         }
     } else if (activeScreen == SCREEN_TRIP_STATS) {
-        bool tripKnown = trip.active || trip.available;
-        uint32_t endedMs = trip.active ? millis() : trip.stoppedMs;
-        uint32_t duration =
-            trip.startedMs && endedMs >= trip.startedMs ? (endedMs - trip.startedMs) / 1000 : 0;
-        uint32_t ap = tripKnown ? totalApCount - trip.startAp : 0;
-        uint32_t bt = tripKnown ? totalBtCount - trip.startBt : 0;
-        uint32_t nodeRows = tripKnown ? nodes.saved - trip.startNodeRows : 0;
-        uint32_t meshRows = tripKnown ? mesh.logged - trip.startMeshRows : 0;
-        uint32_t duplicates = tripKnown
-                                  ? duplicateApCount + duplicateBtCount - trip.startDuplicates +
-                                        nodes.duplicates - trip.startNodeDuplicates
-                                  : 0;
-        uint32_t gpsPercent = trip.rows ? (trip.gpsRows * 100UL) / trip.rows : 0;
-        char clock[12];
-        snprintf(clock, sizeof(clock), "%02lu:%02lu:%02lu",
-                 static_cast<unsigned long>(duration / 3600),
-                 static_cast<unsigned long>((duration / 60) % 60),
-                 static_cast<unsigned long>(duration % 60));
-        advText(5, 22,
-                trip.active      ? "LIVE SESSION"
-                : trip.available ? "LAST SESSION RECEIPT"
-                                 : "NO SESSION YET",
-                trip.active ? COLOR_MAGENTA : COLOR_CYAN);
-        advText(5, 39, String(clock) + "   " + String(trip.distanceMeters / 1000.0, 2) + " km",
-                COLOR_WHITE, 2);
-        advText(5, 61, String("AP ") + ap + "   BT " + bt + "   NODE " + nodeRows, COLOR_AP_ACCENT);
-        advText(5, 76, String("MESH ") + meshRows + "   DUP " + duplicates, COLOR_BT_ACCENT);
-        advText(5, 91,
-                String("ROWS ") + trip.rows + "   GPS " + gpsPercent + "%   FILES " + trip.files,
-                gpsPercent == 100 || !trip.rows ? COLOR_GREEN : COLOR_ORANGE);
-        String fileName = trip.lastFile;
-        int slash = fileName.lastIndexOf('/');
-        if (slash >= 0)
-            fileName = fileName.substring(slash + 1);
-        advText(5, 107, trip.lastFile.length() ? String("SAVED ") + fileName : "SAVED: NO ROWS YET",
-                trip.lastFile.length() && !sdWriteError ? COLOR_GREEN : COLOR_ORANGE);
-        advText(5, 123, trip.active ? "P/SPACE stop   TAB next" : "ENTER home   R start again",
-                COLOR_TEXT_MUTED);
+        drawTripStats();
     } else if (activeScreen == SCREEN_MODES) {
         const char *labels[] = {"WARD DRIVE", "CAPTURE", "NODES", "AXON"};
         String values[] = {wardriveStarted ? "RUNNING" : "STOPPED", captureModeName(captureMode),
@@ -2276,6 +2282,7 @@ bool verifyStorageReadWrite() {
 }
 
 void initStorage() {
+    trips.clear();
     meshRadioCloseLog();
     bool resumeMeshRadio = meshRadioSuspend();
     invalidateStorageList();
@@ -2335,6 +2342,7 @@ void initStorage() {
         }
         SdCapacity capacity;
         bool capacityOk = readSdCapacity(capacity);
+        trips.mount(SD);
         Serial.printf("SD init ok hz=%lu card_type=%u card_size=%llu total=%llu\n",
                       static_cast<unsigned long>(sdInitFrequencyHz), SD.cardType(),
                       static_cast<unsigned long long>(SD.cardSize()),
@@ -3067,7 +3075,7 @@ drive::Check checkDrive(bool preview) {
         checkedFreeMiB = 0;
         updateBattery();
     }
-    auto result = drive::run(busy, advNodeWritesPending(), cluster,
+    auto result = drive::run(busy, trips.finishing() || advNodeWritesPending(), cluster,
         []() {
             invalidateStorageList();
             if (!sdReady) initStorage();
@@ -3109,23 +3117,32 @@ void startWardrive() {
     serialDumpLockout = false;
 
     nodeDrive = esp_random();
-    wardriveStarted = true;
-    auto nodes = advNodesStatus();
-    auto mesh = meshRadioStatus();
-    trip = TripStats{};
-    trip.active = true;
+    trip = TripTrack{};
     trip.startedMs = millis();
     trip.startAp = totalApCount;
-    trip.startBt = totalBtCount;
-    trip.startNodeRows = nodes.saved;
-    trip.startNodeDuplicates = nodes.duplicates;
-    trip.startMeshRows = mesh.logged;
-    trip.startDuplicates = duplicateApCount + duplicateBtCount;
+    trips.begin(SD, tripSample());
+    wardriveStarted = true;
     captureChannelPlanIndex = 0;
     meshRadioResume(true);
     Serial.printf("Wardrive started mode=%s gps_fix=%s sats=%d log=deferred_until_first_row\n",
                   captureModeName(captureMode), gpsHasFreshFix() ? "yes" : "no", satelliteCount());
     refreshUi(true);
+}
+
+void serviceTrip() {
+    if (!sdReady || (!trips.finishing() && !trips.due(tripTimeMs()))) return;
+    if (advNodeWritesPending()) advNodesDrainWrites();
+    bool busy = sdWriteBusy || advNodeWritesPending();
+    if (!busy && trips.live()) flushLogIfDue(true);
+    trips.service(SD, tripSample(), busy);
+}
+
+// Called after closing the log on every path which stops recording, including
+// uploads and USB operations. Don't change the caller's screen here.
+void finishTrip() {
+    if (trips.live()) trips.stop(tripSample());
+    trip = TripTrack{};
+    serviceTrip();
 }
 
 void stopWardrive(bool manual) {
@@ -3143,9 +3160,7 @@ void stopWardrive(bool manual) {
         finalizeActiveLogFile();
     }
     meshRadioCloseLog();
-    trip.stoppedMs = millis();
-    trip.active = false;
-    trip.available = true;
+    finishTrip();
     Serial.printf("Wardrive stopped manual=%s log=%s observations=%lu\n", manual ? "yes" : "no",
                   logPath.length() ? logPath.c_str() : "none",
                   static_cast<unsigned long>(observationCount));
@@ -3297,7 +3312,7 @@ bool fixForObservation(uint32_t seenMs, AdvFix &result, bool &interpolated) {
 
 void updateTripTrack() {
     uint32_t now = millis();
-    if (!trip.active || !gpsHasFreshFix() || now - trip.lastTrackMs < 1000)
+    if (!trips.live() || !gpsHasFreshFix() || now - trip.lastTrackMs < 1000)
         return;
     trip.lastTrackMs = now;
     double latitude = gps.location.lat();
@@ -3370,6 +3385,7 @@ bool writeObservation(const char *ssid, size_t ssidLength, const uint8_t *bssid,
         finalizeActiveLogFile();
     }
     if (!ensureLogFile()) {
+        trips.writeFailed();
         return false;
     }
 
@@ -3380,6 +3396,7 @@ bool writeObservation(const char *ssid, size_t ssidLength, const uint8_t *bssid,
     sdWriteBusy = false;
     sdWriteError = written != row.length();
     if (sdWriteError) {
+        trips.writeFailed();
         Serial.printf("CSV short write wanted=%u wrote=%u\n",
                       static_cast<unsigned int>(row.length()), static_cast<unsigned int>(written));
         return false;
@@ -3387,11 +3404,7 @@ bool writeObservation(const char *ssid, size_t ssidLength, const uint8_t *bssid,
 
     ++observationCount;
     ++currentLogObservationCount;
-    if (trip.active) {
-        ++trip.rows;
-        if (fix.valid)
-            ++trip.gpsRows;
-    }
+    trips.row(nodeFix ? triplog::Row::Node : triplog::Row::Wifi, fix.valid);
     ++logRowsSinceFlush;
     cachedLogStatsValid = false;
     return true;
@@ -3438,8 +3451,9 @@ void prepareNodeWrite(NodeWrite &j, const cl_observation &o, bool capture) {
     j.result = CL_QUEUED;
 }
 void countNodeWrite(const NodeWrite &j) {
-    if (j.drive != nodeDrive || j.result != CL_SAVED)
-        return;
+    if (j.drive != nodeDrive) return;
+    if (j.result == CL_SD_ERROR) trips.writeFailed();
+    if (j.result != CL_SAVED) return;
     uint32_t hash = apSignature(j.bssid);
     size_t slot = signatureSlot(hash);
     if (slot < CAPTURE_SIGNATURE_SLOTS) {
@@ -3450,10 +3464,7 @@ void countNodeWrite(const NodeWrite &j) {
     if (j.interpolated)
         ++interpolatedNodeRows;
     ++observationCount;
-    if (trip.active) {
-        ++trip.rows;
-        ++trip.gpsRows;
-    }
+    trips.row(triplog::Row::Node, true);
     cachedLogStatsValid = false;
 }
 bool advLogNode(const cl_observation &o) {
@@ -3488,6 +3499,7 @@ bool writeBleObservation(BLEAdvertisedDevice &device, const String &mac) {
         finalizeActiveLogFile();
     }
     if (!ensureLogFile()) {
+        trips.writeFailed();
         return false;
     }
 
@@ -3505,7 +3517,8 @@ bool writeBleObservation(BLEAdvertisedDevice &device, const String &mac) {
     row += (device.haveRSSI() ? device.getRSSI() : 0);
     row += ',';
 
-    if (gpsHasFreshFix()) {
+    const bool hasFix = gpsHasFreshFix();
+    if (hasFix) {
         char number[24];
         snprintf(number, sizeof(number), "%.7f", gps.location.lat());
         row += number;
@@ -3529,6 +3542,7 @@ bool writeBleObservation(BLEAdvertisedDevice &device, const String &mac) {
     sdWriteBusy = false;
     sdWriteError = written != row.length();
     if (sdWriteError) {
+        trips.writeFailed();
         Serial.printf("BLE CSV short write wanted=%u wrote=%u\n",
                       static_cast<unsigned int>(row.length()), static_cast<unsigned int>(written));
         return false;
@@ -3536,11 +3550,7 @@ bool writeBleObservation(BLEAdvertisedDevice &device, const String &mac) {
 
     ++observationCount;
     ++currentLogObservationCount;
-    if (trip.active) {
-        ++trip.rows;
-        if (gpsHasFreshFix())
-            ++trip.gpsRows;
-    }
+    trips.row(triplog::Row::Bluetooth, hasFix);
     ++logRowsSinceFlush;
     cachedLogStatsValid = false;
     return true;
@@ -4378,6 +4388,7 @@ void finalizeActiveLogFile() {
     resetCaptureDedupe();
 
     if (!sdReady || previousPath.length() == 0 || !SD.exists(previousPath)) {
+        trips.writeFailed();
         invalidateStorageList();
         return;
     }
@@ -4392,10 +4403,7 @@ void finalizeActiveLogFile() {
             logPath = finalPath;
         }
     }
-    if (trip.active && rowCount) {
-        ++trip.files;
-        trip.lastFile = logPath;
-    }
+    if (rowCount) trips.file();
     cachedLogStatsValid = false;
     invalidateStorageList();
 }
@@ -5790,6 +5798,7 @@ void prepareForUpload() {
         finalizeActiveLogFile();
     }
     meshRadioCloseLog();
+    finishTrip();
 }
 
 void uploadPendingWdgFiles() {
@@ -5993,6 +6002,7 @@ void pauseForSerialDump() {
         finalizeActiveLogFile();
     }
     meshRadioCloseLog();
+    finishTrip();
 }
 
 void dumpFileToSerial(const String &path) {
@@ -6353,6 +6363,12 @@ void printNodeStatus() {
 }
 
 void maintenanceCommand(const String &command) {
+    if (command == "TRIP") {
+        char line[320];
+        const auto r = trips.report(tripSample(), activeScreen != SCREEN_TRIP_STATS);
+        if (triplog::formatReport(r, line, sizeof(line))) USB_CONSOLE.println(line);
+        return;
+    }
     if (command == "NODE_STATUS") {
         printNodeStatus();
         return;
@@ -6378,6 +6394,11 @@ void maintenanceCommand(const String &command) {
         if (inventory) startNodeMaintenance(true);
         else askNodeUpdate(id);
         refreshUi(true);
+        return;
+    }
+    if ((command.startsWith("RESTORE_CLUSTER=") || command.startsWith("ADD_NODE5=")) &&
+        (wardriveStarted || trips.finishing() || advNodeWritesPending())) {
+        USB_CONSOLE.println("Stop and finish writes before changing pairing");
         return;
     }
     if ((command == "EJECT" || command == "FORMAT_SD") && advNodeWritesPending()) {
@@ -6432,6 +6453,7 @@ void maintenanceCommand(const String &command) {
         bool ok = SD.formatCard();
         SD.end();
         sdReady = false;
+        trips.clear();
         if (ok)
             initStorage();
         Serial.printf("FORMAT_SD result=%s mounted=%u write_read_verified=%u\n",
@@ -6477,7 +6499,7 @@ void maintenanceCommand(const String &command) {
         auto nodes = advNodesStatus();
         auto nodeUpdate = advNodesUpdateStatus();
         uint32_t apRate =
-            trip.active && trip.startedMs
+            trips.live() && trip.startedMs
                 ? ui_rate_per_minute(totalApCount - trip.startAp, millis() - trip.startedMs)
                 : 0;
         Serial.printf(
@@ -6547,6 +6569,9 @@ void handleSerialCommands() {
         } else if (command == 'F' || command == 'f') {
             setScreen(SCREEN_STORAGE);
             refreshUi(true);
+        } else if ((command == 'D' || command == 'd' || command == 'T' || command == 't') &&
+                   (advNodeWritesPending() || trips.finishing())) {
+            USB_CONSOLE.println("SD busy / wait for writes");
         } else if (command == 'D' || command == 'd') {
             dumpSdToSerial();
         } else if (command == 'T' || command == 't') {
@@ -6638,7 +6663,11 @@ void loop() {
     serviceScreenSaver();
     if (scanRunning && advNodesStatus().enabled && !advNodesCanScan(0))
         stopCaptureScan();
-    advNodesService(wardriveStarted && captureMode == CAPTURE_AP && !uploadMode && sdReady);
+    // Drain the stopped trip before admitting more work. Otherwise idle
+    // node traffic can refill the writer queue and starve the final save.
+    serviceTrip();
+    if (!trips.finishing())
+        advNodesService(wardriveStarted && captureMode == CAPTURE_AP && !uploadMode && sdReady);
     finishNodeMaintenance();
     serviceNodeDisconnectAlert();
     serviceUploadRequest();
