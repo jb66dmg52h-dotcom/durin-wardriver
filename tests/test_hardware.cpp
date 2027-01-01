@@ -1,6 +1,7 @@
 #include "adv_keypad.h"
 #include "display_bands.h"
 #include "node_boot_check.h"
+#include "node_panel.h"
 #include <cassert>
 #include <cstdio>
 #include <cstring>
@@ -35,6 +36,14 @@ static void checkBoot() {
     m.payload[32] ^= 1;
 
     // The same post-boot check runs after END ACK, lost ACK, or new HELLO.
+    B extended;
+    assert(extended.synced(9, cap | CL_CAP_BOOT_INFO, 42) == B::WAIT);
+    assert(extended.report(m, 9, 11, target) == B::WAIT); // No short reply to an info request.
+    m.length = CL_BOOT_INFO_BYTES;
+    assert(extended.report(m, 9, 11, target) == B::CURRENT);
+    assert(extended.report(m, 9, 11, target) == B::WAIT);
+    m.length = CL_BOOT_REPORT_BYTES;
+
     B verify(50, 9);
     assert(!verify.probe(9, cap));
     assert(verify.synced(9, cap, 42) == B::WAIT);
@@ -121,8 +130,8 @@ static void checkDisplay() {
         if (t % 73 == 0) bands.invalidate();
         render(5000 + t * 250, t % 59 == 0);
     }
-    printf("Display PASS: 40 frames full=%u static=%u single_band=%u bytes, cache=%zu bytes\n",
-           40u * 135 * 480, unchanged * 480, ticking * 480, sizeof(bands));
+    printf("Display PASS: 40 frames full=%u static=%u single_band=%u bytes, cache=%u bytes\n",
+           40u * 135 * 480, unchanged * 480, ticking * 480, static_cast<unsigned>(sizeof(bands)));
 }
 
 static void checkKeys() {
@@ -189,7 +198,31 @@ static void checkKeys() {
     puts("Keypad PASS: IRQ, fallback, overflow, read/write failure, timed recovery, wrap");
 }
 
+static void checkNodePanel() {
+    uint8_t id = 9;
+    for (const char *bad : {"", "0", "5", "12", "-1", "all", "ALL ", "1x", "1 "})
+        assert(!nodePanel::target(bad, id) && id == 9);
+    assert(nodePanel::target("4", id) && id == 4);
+    assert(nodePanel::target("ALL", id) && !id);
+    AdvNodeDetail d = {};
+    char line[39];
+    d.node = 4;
+    d.firmware = NodeFirmware::Legacy;
+    d.ageMs = UINT32_MAX;
+    nodePanel::row(line, d, true, true);
+    assert(strstr(line, ">N4") && strstr(line, "WAIT") && strstr(line, "LEGACY"));
+    d.online = d.hasHealth = d.hasInfo = true;
+    d.queueDrops = d.sendErrors = d.discarded = UINT32_MAX;
+    strcpy(d.info.version, "0.4.2-long-version-for-testing");
+    d.firmware = NodeFirmware::Unconfirmed;
+    nodePanel::row(line, d, false, true);
+    assert(strstr(line, "UP") && strstr(line, "0.4.2") && strstr(line, "UNKNOWN"));
+    assert(nodePanel::warning(d) && strlen(line) <= 38 && strstr(line, "999+"));
+    puts("Node panel PASS: target parsing, missing health, long version, saturated errors");
+}
+
 int main() {
+    checkNodePanel();
     checkBoot();
     checkDisplay();
     checkKeys();

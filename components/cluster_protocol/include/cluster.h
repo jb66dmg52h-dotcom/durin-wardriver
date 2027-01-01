@@ -19,7 +19,11 @@
 /* HELLO advertises support. SYNC requests one boot report from this peer.
  * CL_OTA_STATUS still uses 5 bytes for transfers. Reports echo the SYNC seq. */
 #define CL_CAP_BOOT_REPORT 0x40000000u
+#define CL_CAP_BOOT_INFO 0x20000000u
+/* SYNC only. Requires both boot capabilities and never starts a session. */
+#define CL_SYNC_INFO_ONLY 0x10000000u
 #define CL_BOOT_REPORT_BYTES 33
+#define CL_BOOT_INFO_BYTES 78
 #define CL_BOOT_VALID 1
 #define CL_BOOT_UNVERIFIED 0
 /* Wire integers are little endian. No packed structs or native struct copies. */
@@ -78,6 +82,15 @@ typedef struct {
     uint32_t beacons, queue_drops, send_errors, discarded, retries;
 } cl_node_health;
 bool cl_hello_health(const cl_msg *m, cl_node_health *out);
+/* Optional extension to the unchanged boot report. Version is NUL-padded ASCII,
+ * followed by three little-endian counters and the ESP reset reason byte. */
+typedef struct {
+    char version[32];
+    uint32_t uptime_s, free_heap, min_heap;
+    uint8_t reset_reason;
+} cl_boot_info;
+bool cl_write_boot_info(cl_msg *report, const cl_boot_info *info);
+bool cl_read_boot_info(const cl_msg *report, cl_boot_info *out);
 typedef struct {
     uint64_t boot, session, challenge;
     uint32_t hello_seq, batch_seq;

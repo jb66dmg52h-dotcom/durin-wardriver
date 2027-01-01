@@ -10,3 +10,12 @@ c++ -std=c++17 -Wall -Wextra -Werror -g -fsanitize=address,undefined \
   -Ifirmware/adv-wardriver/src -Icomponents/cluster_protocol/include -Itests/node-writer-host \
   tests/test_writer_start.cpp -o tests/build/test_writer_start
 tests/build/test_writer_start
+
+# Link the real node manager and protocol against a clock, inbox and fake peers.
+flags=(-Wall -Wextra -Werror -g -fsanitize=address,undefined -Icomponents/cluster_protocol/include)
+cc -std=c11 "${flags[@]}" -c components/cluster_protocol/cluster.c \
+  -o tests/build/node_manager_protocol.o
+c++ -std=c++17 "${flags[@]}" -Ifirmware/adv-wardriver/src -Itests/node-manager-host \
+  firmware/adv-wardriver/src/adv_nodes.cpp tests/test_node_manager.cpp \
+  tests/build/node_manager_protocol.o -o tests/build/test_node_manager
+tests/build/test_node_manager

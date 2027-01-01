@@ -8,16 +8,25 @@ struct AdvNodesStatus {
     uint8_t configured, online;
     uint32_t batches, duplicates, rejected, dropped, saved, skipped;
 };
+enum class NodeFirmware : uint8_t {
+    Unknown, Checking, Current, Different, Legacy, Unconfirmed, Offline, Failed, Auxiliary
+};
 struct AdvNodeDetail {
     uint8_t node;
     bool online;
     int8_t rssi;
     uint32_t ageMs;
     uint32_t batches, observations, duplicates, receipts, queued, saved, nacks;
-    uint32_t beacons, queueDrops, sendErrors, discarded, retries;
+    uint32_t beacons, queueDrops, sendErrors, discarded, retries, batchDuplicates;
+    NodeFirmware firmware;
+    bool hasInfo, hasHealth;
+    uint8_t error;
+    uint32_t infoAgeMs;
+    cl_boot_info info;
 };
 struct AdvNodeUpdateStatus {
-    bool active, checking, verifying;
+    bool active, checking, verifying, inventory;
+    uint8_t legacy, different;
     uint8_t node, completed, failed, total, error, current;
     uint8_t failedMask, unconfirmedMask; // bit 0 = node 1
     uint32_t sent, size;
@@ -33,7 +42,10 @@ void advNodesReturnHome();
 AdvNodesStatus advNodesStatus();
 uint8_t advNodeDetails(AdvNodeDetail *details, uint8_t capacity);
 const char *advNodeImageVersion(const uint8_t *image, uint32_t size);
-bool advNodesUpdateStart(const uint8_t *image, uint32_t size);
+// The inventory path cannot begin a transfer. Node 0 selects the whole base group
+// for an explicitly confirmed update. Other values are paired IDs, not row numbers.
+bool advNodesInventoryStart(const uint8_t *image, uint32_t size);
+bool advNodesUpdateStart(const uint8_t *image, uint32_t size, uint8_t node = 0);
 AdvNodeUpdateStatus advNodesUpdateStatus();
 bool advLogNode(const cl_observation &o);
 bool advNodeWritesPending();

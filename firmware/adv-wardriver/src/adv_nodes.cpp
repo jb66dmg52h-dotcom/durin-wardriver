@@ -31,6 +31,20 @@ QueueHandle_t queue;
 int8_t lastRssi[MAX_NODE_PEERS];
 struct NodeStats { uint32_t batches, observations, duplicates; } nodeStats[MAX_NODE_PEERS];
 cl_node_health nodeHealth[MAX_NODE_PEERS];
+// Keep boot identity across temporary link shutdown and fresh inventory runs.
+uint64_t lastSeenBoot[MAX_NODE_PEERS];
+bool healthKnown[MAX_NODE_PEERS];
+struct NodeSnapshot {
+    NodeFirmware state;
+    uint32_t request, reportedMs;
+    uint8_t error;
+    bool heard, hasInfo;
+    cl_boot_info info;
+};
+NodeSnapshot snapshots[MAX_NODE_PEERS];
+constexpr uint32_t INVENTORY_MS = 15000;
+uint32_t inventoryStarted;
+constexpr uint32_t INFO_CAPS = CL_CAP_BOOT_REPORT | CL_CAP_BOOT_INFO;
 enum UpdatePhase { UPDATE_IDLE, UPDATE_WAIT_NODE, UPDATE_BEGIN, UPDATE_DATA, UPDATE_END, UPDATE_VERIFY };
 AdvNodeUpdateStatus otaStatus;
 UpdatePhase updatePhase;
@@ -143,7 +157,84 @@ void finishUpdate(uint8_t error) {
                   static_cast<unsigned long>(otaStatus.size));
     updatePhase = UPDATE_IDLE;
 }
+// A fresh inventory only talks to nodes that can report without starting
+// their normal work. It has no transfer phase, image pointer or write fallback.
+void inventoryResult(unsigned i, NodeFirmware result) {
+    auto &s = snapshots[i];
+    if (s.state != NodeFirmware::Checking) return;
+    s.state = result;
+    s.request = 0;
+    const uint8_t bit = 1u << (peerAt(i).node - 1);
+    if (result == NodeFirmware::Offline || result == NodeFirmware::Unconfirmed) {
+        otaStatus.failed++;
+        otaStatus.failedMask |= bit;
+        if (result == NodeFirmware::Unconfirmed) otaStatus.unconfirmedMask |= bit;
+    } else {
+        otaStatus.completed++;
+        if (result == NodeFirmware::Current) otaStatus.current++;
+        if (result == NodeFirmware::Legacy) otaStatus.legacy++;
+        if (result == NodeFirmware::Different) otaStatus.different++;
+    }
+    if (otaStatus.completed + otaStatus.failed == otaStatus.total) {
+        otaStatus.active = false;
+        Serial.printf("Node inventory current=%u different=%u legacy=%u missing=%u\n",
+                      otaStatus.current, otaStatus.different, otaStatus.legacy, otaStatus.failed);
+    }
+}
+void inventoryHello(unsigned i, const cl_msg &hello, cl_msg &reply) {
+    if (i >= config.count || snapshots[i].state != NodeFirmware::Checking) return;
+    auto &s = snapshots[i];
+    s.heard = true;
+    s.request = 0;
+    if ((hello.ack & INFO_CAPS) != INFO_CAPS) {
+        inventoryResult(i, NodeFirmware::Legacy);
+        return;
+    }
+    reply.ack = INFO_CAPS | CL_SYNC_INFO_ONLY;
+    if (send(i, reply)) s.request = reply.seq;
+}
+bool readSnapshot(unsigned i, const cl_msg &m) {
+    if (!nonzero(m.payload + 1, 32) ||
+        (m.payload[0] != CL_BOOT_VALID && m.payload[0] != CL_BOOT_UNVERIFIED))
+        return false;
+    cl_boot_info info = {};
+    if (m.length == CL_BOOT_INFO_BYTES && !cl_read_boot_info(&m, &info)) return false;
+    auto &s = snapshots[i];
+    s.reportedMs = millis();
+    s.hasInfo = m.length == CL_BOOT_INFO_BYTES;
+    s.info = info;
+    return true;
+}
+void inventoryReport(unsigned i, const cl_msg &m) {
+    auto &s = snapshots[i];
+    const auto &p = peers[i];
+    if (i >= config.count || s.state != NodeFirmware::Checking || !s.request ||
+        m.length != CL_BOOT_INFO_BYTES || m.ack != s.request || m.boot != p.boot ||
+        !p.session || m.session != p.session || !readSnapshot(i, m))
+        return;
+    s.request = 0;
+    if (m.payload[0] == CL_BOOT_VALID)
+        inventoryResult(i, memcmp(m.payload + 1, targetElf, 32)
+                               ? NodeFirmware::Different : NodeFirmware::Current);
+}
+void selectUpdatePeer(uint8_t index) {
+    updatePeer = index;
+    otaStatus.node = config.peers[index].node;
+    otaStatus.sent = 0;
+    updatePhase = UPDATE_WAIT_NODE;
+    updateAttempts = 0;
+    updateLastTxMs = updateRequestSeq = 0;
+    bootCheck = NodeBootCheck(millis());
+    snapshots[index] = {};
+    snapshots[index].state = NodeFirmware::Checking;
+}
 void advanceUpdate(uint8_t error) {
+    auto &s = snapshots[updatePeer];
+    s.error = error;
+    s.state = !error ? NodeFirmware::Current :
+              error == UNCONFIRMED ? NodeFirmware::Unconfirmed :
+              error == CL_OTA_ERR_REQUEST && updatePhase == UPDATE_WAIT_NODE
+                   ? NodeFirmware::Offline : NodeFirmware::Failed;
     if (error) {
         otaStatus.failed++;
         otaStatus.failedMask |= 1u << (otaStatus.node - 1);
@@ -157,13 +248,7 @@ void advanceUpdate(uint8_t error) {
         finishUpdate(0);
         return;
     }
-    updatePeer++;
-    otaStatus.node = config.peers[updatePeer].node;
-    otaStatus.sent = 0;
-    updatePhase = UPDATE_WAIT_NODE;
-    updateAttempts = 0;
-    updateLastTxMs = updateRequestSeq = 0;
-    bootCheck = NodeBootCheck(millis());
+    selectUpdatePeer(updatePeer + 1);
 }
 void verifyReboot() {
     updatePhase = UPDATE_VERIFY;
@@ -203,7 +288,8 @@ void fillUpdateMeta(cl_msg &m) {
     memcpy(m.payload + 4, updateHash, sizeof(updateHash));
 }
 bool sendUpdateFrame() {
-    if (!otaStatus.active || updatePeer >= config.count || !peers[updatePeer].session) return false;
+    if (!otaStatus.active || otaStatus.inventory || !updateImage || updatePeer >= config.count ||
+        !peers[updatePeer].session) return false;
     cl_msg m = {};
     m.session = peers[updatePeer].session;
     if (updatePhase == UPDATE_BEGIN) {
@@ -229,6 +315,13 @@ bool sendUpdateFrame() {
 void serviceUpdate() {
     if (!otaStatus.active) return;
     uint32_t now = millis();
+    if (otaStatus.inventory) {
+        if (now - inventoryStarted >= INVENTORY_MS) {
+            for (unsigned i = 0; i < config.count; ++i)
+                inventoryResult(i, snapshots[i].heard ? NodeFirmware::Unconfirmed : NodeFirmware::Offline);
+        }
+        return;
+    }
     if (updatePhase == UPDATE_WAIT_NODE || updatePhase == UPDATE_VERIFY) {
         applyCheck(bootCheck.timeout(now));
         return;
@@ -282,7 +375,7 @@ bool advNodesRestoreConfigBase64(const char *encoded) {
 }
 bool advNodesRestoreAuxBase64(const char *encoded) {
     if (!encoded || !config.count) return false;
-    AuxConfig aux = {.version = 1, .cluster = config.cluster};
+    AuxConfig aux = {.version = 1, .cluster = config.cluster, .peer = {}};
     size_t decoded = 0;
     int result = mbedtls_base64_decode(reinterpret_cast<uint8_t *>(&aux.peer),
                                        sizeof(aux.peer), &decoded,
@@ -383,41 +476,56 @@ void advNodesService(bool capture) {
             !m.session) {
             uint64_t previousBoot = p.boot;
             if (!cl_peer_hello(&p, &m, random64())) { status.rejected++; continue; }
-            if (previousBoot && previousBoot != p.boot) {
+            auto &snapshot = snapshots[i];
+            if (lastSeenBoot[i] && lastSeenBoot[i] != p.boot) {
                 nodeStats[i] = {};
                 nodeHealth[i] = {};
+                healthKnown[i] = false;
+                const bool checking = snapshot.state == NodeFirmware::Checking;
+                snapshot = {};
+                if (checking) snapshot.state = NodeFirmware::Checking;
             }
+            lastSeenBoot[i] = p.boot;
             cl_node_health health;
-            if (cl_hello_health(&m, &health)) nodeHealth[i] = health;
+            if (cl_hello_health(&m, &health)) {
+                nodeHealth[i] = health;
+                healthKnown[i] = true;
+            }
             p.last_us = now;
-            // HELLO is enough to show that a paired node is present. Only SYNC
-            // while capturing or updating so paused nodes do not begin scanning.
-            if (capture || otaStatus.active) {
+            // A normal SYNC can wake a paused C5. During maintenance only
+            // the selected peer (or a read-only inventory peer) gets a reply.
+            bool target = otaStatus.active && !otaStatus.inventory && i == updatePeer;
+            if (otaStatus.active ? (otaStatus.inventory || target) : capture) {
                 cl_msg reply = {};
                 reply.type = CL_SYNC; reply.session = p.session;
                 reply.epoch = now / 2000000; reply.time_us = now; reply.length = 16;
                 reply.ack = CL_SYNC_CAP_HEALTH | active2gMask(now);
                 cl_put64(reply.payload, p.boot);
                 cl_put64(reply.payload + 8, p.challenge);
-                bool target = otaStatus.active && i == updatePeer;
+                if (otaStatus.active && otaStatus.inventory) {
+                    inventoryHello(i, m, reply);
+                    continue;
+                }
                 if (target && previousBoot && previousBoot != p.boot) {
                     if (updatePhase == UPDATE_END && updateAttempts)
                         verifyReboot(); // Lost END reply, new HELLO already here.
                     else if (updatePhase >= UPDATE_BEGIN && updatePhase <= UPDATE_END) {
                         advanceUpdate(CL_OTA_ERR_REQUEST);
-                        target = false;
+                        continue;
                     }
                 }
                 bool check = target && (updatePhase == UPDATE_WAIT_NODE || updatePhase == UPDATE_VERIFY);
                 if (check && bootCheck.probe(p.boot, m.ack))
-                    reply.ack |= CL_CAP_BOOT_REPORT;
+                    reply.ack |= CL_CAP_BOOT_REPORT | (m.ack & CL_CAP_BOOT_INFO);
                 if (send(i, reply) && check)
                     applyCheck(bootCheck.synced(p.boot, m.ack, reply.seq));
             }
+        } else if (m.type == CL_OTA_STATUS && otaStatus.active && otaStatus.inventory) {
+            inventoryReport(i, m);
         } else if (m.type == CL_OTA_STATUS && otaStatus.active && i == updatePeer &&
-                   m.length == CL_BOOT_REPORT_BYTES &&
                    (updatePhase == UPDATE_WAIT_NODE || updatePhase == UPDATE_VERIFY)) {
-            applyCheck(bootCheck.report(m, p.boot, p.session, targetElf));
+            if (bootCheck.matches(m, p.boot, p.session) && readSnapshot(i, m))
+                applyCheck(bootCheck.report(m, p.boot, p.session, targetElf));
         } else if (m.type == CL_OTA_STATUS && otaStatus.active && i == updatePeer &&
                    updatePhase >= UPDATE_BEGIN && updatePhase <= UPDATE_END &&
                    m.boot == p.boot && m.session == p.session && p.session &&
@@ -425,12 +533,17 @@ void advNodesService(bool capture) {
             p.last_us = now;
             uint8_t result = m.payload[0];
             uint32_t next = cl_get32(m.payload + 1);
-            if (result >= CL_OTA_ERR_REQUEST || next > otaStatus.size) {
+            // BEGIN can resume a partial image. DATA must acknowledge the
+            // exact chunk sent, including on retry, or a stale offset can loop.
+            const uint32_t expected = otaStatus.sent +
+                min<uint32_t>(CL_OTA_CHUNK, otaStatus.size - otaStatus.sent);
+            if (result >= CL_OTA_ERR_REQUEST || next > otaStatus.size ||
+                (updatePhase == UPDATE_DATA && next != expected)) {
                 Serial.printf("Node OTA rejected node=%u phase=%u result=%u next=%lu sent=%lu\n",
                               otaStatus.node, static_cast<unsigned>(updatePhase), result,
                               static_cast<unsigned long>(next),
                               static_cast<unsigned long>(otaStatus.sent));
-                advanceUpdate(result >= CL_OTA_ERR_REQUEST ? result : CL_OTA_ERR_OFFSET);
+                advanceUpdate(result >= CL_OTA_ERR_REQUEST ? result : static_cast<uint8_t>(CL_OTA_ERR_OFFSET));
             } else if ((updatePhase == UPDATE_BEGIN || updatePhase == UPDATE_DATA) &&
                        result == CL_OTA_READY) {
                 otaStatus.sent = next;
@@ -527,7 +640,14 @@ uint8_t advNodeDetails(AdvNodeDetail *details, uint8_t capacity) {
         details[i].nacks=delivery[i][CL_NO_POSITION]+delivery[i][CL_SD_ERROR]+delivery[i][CL_WRITER_FULL]+delivery[i][CL_INACTIVE];
         details[i].batches = nodeStats[i].batches;
         details[i].observations = nodeStats[i].observations;
-        details[i].duplicates = nodeStats[i].duplicates;
+        details[i].batchDuplicates = nodeStats[i].duplicates;
+        const auto &s = snapshots[i];
+        details[i].firmware = i < config.count ? s.state : NodeFirmware::Auxiliary;
+        details[i].error = s.error;
+        details[i].hasHealth = healthKnown[i];
+        details[i].hasInfo = s.hasInfo;
+        details[i].info = s.info;
+        details[i].infoAgeMs = s.hasInfo ? millis() - s.reportedMs : UINT32_MAX;
         details[i].beacons = nodeHealth[i].beacons;
         details[i].queueDrops = nodeHealth[i].queue_drops;
         details[i].sendErrors = nodeHealth[i].send_errors;
@@ -551,8 +671,29 @@ const char *advNodeImageVersion(const uint8_t *image, uint32_t size) {
                                                          offsetof(esp_app_desc_t, version));
     return *version && memchr(version, 0, sizeof(esp_app_desc_t::version)) ? version : nullptr;
 }
-bool advNodesUpdateStart(const uint8_t *image, uint32_t size) {
-    if (!advNodeImageVersion(image, size) || !config.count || !queue || otaStatus.active) return false;
+bool advNodesInventoryStart(const uint8_t *image, uint32_t size) {
+    if (otaStatus.active || !config.count || !queue || !advNodeImageVersion(image, size) ||
+        !advNodesSet(true)) return false;
+    updatePhase = UPDATE_IDLE;
+    updateImage = nullptr;
+    targetElf = image + elfOffset;
+    otaStatus = {};
+    otaStatus.active = otaStatus.inventory = true;
+    otaStatus.total = config.count;
+    inventoryStarted = millis();
+    for (unsigned i = 0; i < config.count; ++i) {
+        snapshots[i] = {};
+        snapshots[i].state = NodeFirmware::Checking;
+    }
+    return true;
+}
+bool advNodesUpdateStart(const uint8_t *image, uint32_t size, uint8_t node) {
+    if (otaStatus.active || !config.count || !queue || !advNodeImageVersion(image, size)) return false;
+    uint8_t index = 0;
+    if (node) {
+        while (index < config.count && config.peers[index].node != node) ++index;
+        if (index == config.count || node > CL_NODES) return false;
+    }
     mbedtls_sha256_context sha;
     mbedtls_sha256_init(&sha);
     bool ok = mbedtls_sha256_starts(&sha, 0) == 0 &&
@@ -563,15 +704,10 @@ bool advNodesUpdateStart(const uint8_t *image, uint32_t size) {
     updateImage = image;
     otaStatus = {};
     otaStatus.active = true;
-    otaStatus.node = config.peers[0].node;
-    otaStatus.total = config.count;
+    otaStatus.total = node ? 1 : config.count;
     otaStatus.size = size;
-    updatePeer = 0;
-    updatePhase = UPDATE_WAIT_NODE;
-    updateAttempts = 0;
-    updateLastTxMs = updateRequestSeq = 0;
     targetElf = image + elfOffset;
-    bootCheck = NodeBootCheck(millis());
+    selectUpdatePeer(index);
     Serial.printf("Node OTA started source=flash size=%lu nodes=%u\n",
                   static_cast<unsigned long>(size), otaStatus.total);
     return true;

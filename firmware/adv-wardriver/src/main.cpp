@@ -23,6 +23,7 @@
 #include <new>
 
 #include "adv_nodes.h"
+#include "node_panel.h"
 #include "display_bands.h"
 #include "adv_keypad.h"
 #include "drive_check.h"
@@ -489,6 +490,10 @@ UiScreen activeScreen = SCREEN_DASHBOARD;
 uint8_t modesSelection = 0;
 bool pageMenuOpen = false;
 bool confirmNodeUpdate = false;
+bool showNodeDetail = false, releaseNodeLink = false;
+uint8_t selectedNodeRow = 0, pendingNode = 0;
+uint32_t nodePromptMs = 0, nodeNoticeMs = 0;
+const char *nodeNotice = nullptr;
 uint8_t pageMenuSelection = 0;
 node_auto_state nodeAutoState = {};
 LogStats cachedLogStats;
@@ -1072,6 +1077,7 @@ void serviceG0Button() {
     lastUserInputMs = now;
     if (displaySleeping)
         setDisplayAwake(true);
+    if (advNodesUpdateStatus().active || confirmNodeUpdate) return;
     if (ui_go_starts_wardrive(gpsHasFreshFix(), wardriveStarted)) {
         startWardrive();
     } else {
@@ -1143,7 +1149,8 @@ void setScreen(UiScreen screen) {
         return;
     }
     showDriveCheck = false;
-    confirmNodeUpdate = false;
+    confirmNodeUpdate = showNodeDetail = false;
+    nodeNotice = nullptr;
     if (activeScreen == SCREEN_STORAGE && screen != SCREEN_STORAGE &&
         (storageIndexRunning || storageIndexStartPending)) {
         storageIndexDir.close();
@@ -1174,6 +1181,10 @@ void nextScreen() {
     setScreen(static_cast<UiScreen>((activeScreen + 1) % UI_PAGE_COUNT));
 }
 void ejectStorage() {
+    if (advNodeWritesPending()) {
+        setStorageNotice("FINISHING WRITES / RETRY");
+        return;
+    }
     stopWardrive(true);
     finalizeActiveLogFile();
     meshRadioCloseLog();
@@ -1185,27 +1196,105 @@ void ejectStorage() {
     Serial.println("SD flushed, closed, unmounted");
 }
 
-bool startNodeUpdate() {
+void nodeMessage(const char *message) {
+    nodeNotice = message;
+    nodeNoticeMs = millis();
+    USB_CONSOLE.printf("NODE_ACTION %s\n", message);
+}
+
+bool nodeMaintenanceAllowed() {
+    if (wardriveStarted) nodeMessage("STOP FIRST WITH S");
+    else if (uploadRequested || uploadRunning || uploadMode || advNodesUpdateStatus().active)
+        nodeMessage("BUSY / TRY AGAIN");
+    else if (advNodeWritesPending()) nodeMessage("FINISHING WRITES / RETRY");
+    else if (!advNodesStatus().configured) nodeMessage("NO BASE NODES PAIRED");
+    else if (!advNodeImageVersion(nodeC5Bin, nodeC5BinEnd - nodeC5Bin))
+        nodeMessage("INVALID C5 IMAGE");
+    else return true;
+    return false;
+}
+
+void askNodeUpdate(uint8_t id) {
     confirmNodeUpdate = false;
-    if (advNodesUpdateStatus().active)
-        return true;
-    stopWardrive(true);
-    setScreen(SCREEN_NODES);
-    stopCaptureScan();
-    shutdownBleScanner();
-    initWifiScanner();
-    nodeAutoState.probing = false;
-    nodeAutoState.suppressed = true;
-    size_t imageSize = static_cast<size_t>(nodeC5BinEnd - nodeC5Bin);
-    bool started = advNodesUpdateStart(nodeC5Bin, imageSize);
-    if (started) {
-        lastUserInputMs = millis();
-        if (displaySleeping) setDisplayAwake(true);
+    if (!nodeMaintenanceAllowed()) return;
+    AdvNodeDetail peers[5] = {};
+    uint8_t n = advNodeDetails(peers, 5);
+    if (id) {
+        uint8_t i = 0;
+        while (i < n && peers[i].node != id) ++i;
+        if (i == n || id > CL_NODES) {
+            nodeMessage("SELECT A PAIRED BASE NODE 1-4");
+            return;
+        }
+        selectedNodeRow = i;
     }
-    setStorageNotice(started ? "NODE OTA STARTED" : "NODE OTA FAILED");
-    Serial.printf("NODE_OTA result=%s\n", started ? "STARTED" : "FAILED");
-    refreshUi(true);
-    return started;
+    nodeNotice = nullptr;
+    pendingNode = id;
+    nodePromptMs = millis();
+    confirmNodeUpdate = true;
+    USB_CONSOLE.printf("NODE_OTA confirm_on_adv=1 target=%u\n", id);
+}
+
+// Borrow a link only while paused. Preserve explicit solo mode and restore
+// the BT radio on exit, including when setup failed before the first packet.
+void finishNodeMaintenance() {
+    if (!releaseNodeLink || advNodesUpdateStatus().active) return;
+    releaseNodeLink = false;
+    advNodesSet(false);
+    if (captureMode == CAPTURE_BT) restoreCaptureRadio();
+}
+
+void startNodeMaintenance(bool inventory) {
+    confirmNodeUpdate = false;
+    if (!nodeMaintenanceAllowed()) return;
+    nodeNotice = nullptr;
+    showNodeDetail = false;
+    if (!advNodesStatus().enabled) {
+        stopCaptureScan();
+        shutdownBleScanner();
+        initWifiScanner();
+        releaseNodeLink = true;
+    }
+    size_t size = static_cast<size_t>(nodeC5BinEnd - nodeC5Bin);
+    bool started = inventory ? advNodesInventoryStart(nodeC5Bin, size)
+                             : advNodesUpdateStart(nodeC5Bin, size, pendingNode);
+    if (!started) {
+        finishNodeMaintenance();
+        nodeMessage("LINK FAILED / CHECK PAIRING");
+        return;
+    }
+    USB_CONSOLE.printf("NODE_%s result=STARTED\n", inventory ? "INFO" : "OTA");
+}
+
+bool handleNodeKey(char key) {
+    uint8_t action = ui_node_update_key(key, confirmNodeUpdate);
+    if (action == UI_NODE_UPDATE_CANCEL || action == UI_NODE_UPDATE_START) {
+        confirmNodeUpdate = false;
+        if (action == UI_NODE_UPDATE_START && ui_node_confirm_live(millis(), nodePromptMs))
+            startNodeMaintenance(false);
+        return true;
+    }
+    uint8_t count = advNodesStatus().configured;
+    if (selectedNodeRow >= count) selectedNodeRow = 0;
+    if (key == ';' || key == '.' || key == ',' || key == '/') {
+        selectedNodeRow = ui_menu_move(selectedNodeRow, key == ';' || key == ',' ? -1 : 1, count);
+        nodeNotice = nullptr;
+    } else if (key == '\r') {
+        if (count) showNodeDetail = !showNodeDetail;
+    } else if ((key == '\b' || key == 96) && showNodeDetail) {
+        showNodeDetail = false;
+    } else if (action == UI_NODE_INVENTORY) {
+        startNodeMaintenance(true);
+    } else if (action == UI_NODE_ASK_ONE) {
+        AdvNodeDetail peers[5] = {};
+        uint8_t n = advNodeDetails(peers, 5);
+        if (selectedNodeRow < n && peers[selectedNodeRow].node)
+            askNodeUpdate(peers[selectedNodeRow].node);
+        else nodeMessage("NO BASE NODES PAIRED");
+    } else if (action == UI_NODE_ASK_ALL) {
+        askNodeUpdate(0);
+    } else return false;
+    return true;
 }
 
 void serviceButtons() {
@@ -1373,25 +1462,15 @@ void serviceButtons() {
         }
         key = ui_dashboard_action(modesSelection);
     }
-    if (activeScreen == SCREEN_NODES) {
-        uint8_t action = ui_node_update_key(key, wardriveStarted, confirmNodeUpdate);
-        if (action != UI_NODE_KEY_PASS) {
-            confirmNodeUpdate = action == UI_NODE_UPDATE_ASK;
-            if (action == UI_NODE_UPDATE_START)
-                startNodeUpdate();
-            else
-                refreshUi(true);
-            return;
-        }
+    if (activeScreen == SCREEN_NODES && handleNodeKey(key)) {
+        refreshUi(true);
+        return;
     }
     if (activeScreen == SCREEN_DASHBOARD && key == 't' && !wardriveStarted) {
         checkDrive(true);
         return;
     }
-    if (activeScreen == SCREEN_NODES && key == '\r') {
-        bool enabled = toggleNodeMode();
-        setStorageNotice(enabled ? "CLUSTER: HOME CH6" : "SOLO / AUTO WATCHING");
-    } else if (activeScreen == SCREEN_TRIP_STATS && key == '\r')
+    if (activeScreen == SCREEN_TRIP_STATS && key == '\r')
         setScreen(SCREEN_DASHBOARD);
     else if (key >= '1' && key <= '8')
         setScreen(static_cast<UiScreen>(key - '1'));
@@ -1500,6 +1579,134 @@ void drawBootScreen(const char *status) {
     advText(134, 91, "by royaltoast", COLOR_TEXT_MUTED);
     gfx->flush();
 }
+void drawNodePanel(const AdvNodesStatus &nodes, const AdvNodeUpdateStatus &nodeUpdate) {
+    const char *version = advNodeImageVersion(nodeC5Bin, nodeC5BinEnd - nodeC5Bin);
+    String target = version ? String("C5 v") + String(version).substring(0, 15) : String("INVALID IMAGE");
+    if (confirmNodeUpdate && !ui_node_confirm_live(millis(), nodePromptMs)) {
+        confirmNodeUpdate = false;
+        nodeMessage("CANCELLED / PROMPT EXPIRED");
+    }
+    if (confirmNodeUpdate) {
+        advText(5, 25, pendingNode ? String("UPDATE NODE ") + pendingNode + "?" : String("UPDATE ALL BASE?"),
+                COLOR_ORANGE, 2);
+        advText(5, 49, String("Install ") + target, COLOR_WHITE);
+        advText(5, 63, pendingNode ? "Other nodes stay as they are." : "All paired C5s 1-4. Excludes node 5.",
+                COLOR_TEXT_MUTED);
+        uint8_t pct = ui_battery_percent(batteryMillivolts, BATTERY_EMPTY_MV, BATTERY_FULL_MV);
+        bool low = batteryMillivolts && pct <= 15;
+        advText(5, 80, low ? "LOW BATTERY / CONNECT POWER" :
+                !batteryMillivolts ? "BATTERY UNKNOWN / USE STABLE POWER" : "Keep all boards powered.",
+                low || !batteryMillivolts ? COLOR_ORANGE : COLOR_CYAN);
+        advText(5, 100, "ENTER confirm     BACK cancel", COLOR_WHITE);
+        advText(5, 118, "Wait for VERIFIED before power off", COLOR_CYAN);
+        return;
+    }
+    if (nodeUpdate.active && !nodeUpdate.inventory) {
+        uint8_t percent =
+            nodeUpdate.size
+                ? static_cast<uint8_t>((static_cast<uint64_t>(nodeUpdate.sent) * 100) /
+                                       nodeUpdate.size)
+                : 0;
+        const char *phase = nodeUpdate.checking ? "CHECKING NODE "
+                            : nodeUpdate.verifying ? "VERIFYING NODE " : "UPDATING NODE ";
+        advText(5, 24, String(phase) + nodeUpdate.node, COLOR_ORANGE, 2);
+        advText(5, 50,
+                String("Node ") + (nodeUpdate.completed + nodeUpdate.failed + 1) + " of " +
+                    nodeUpdate.total + "   " + percent + "%",
+                COLOR_CYAN);
+        gfx->drawRect(5, 70, 230, 16, COLOR_DARK_GRAY);
+        gfx->fillRect(7, 72, (226 * percent) / 100, 12, COLOR_ORANGE);
+        String detail = nodeUpdate.checking ? target + " / WAITING FOR NODE"
+                        : nodeUpdate.verifying ? String("WAITING FOR VALID BOOT")
+                        : String(nodeUpdate.sent / 1024) + " / " + (nodeUpdate.size / 1024) + " KB";
+        advText(5, 101, detail, COLOR_TEXT_MUTED);
+        advText(5, 121, "KEEP ADV + NODES POWERED", COLOR_WHITE);
+        return;
+    }
+    AdvNodeDetail details[5] = {};
+    uint8_t count = advNodeDetails(details, 5);
+    if (!count) {
+        advText(5, 32, "NO PAIRED C5s", COLOR_ORANGE, 2);
+        advText(5, 61, "Pair via USB to manage a cluster.", COLOR_WHITE);
+        advText(5, 78, "Solo mode remains available.", COLOR_TEXT_MUTED);
+        advText(5, 119, "BACK dashboard", COLOR_CYAN);
+        return;
+    }
+    if (selectedNodeRow >= count) selectedNodeRow = 0;
+    const auto &d = details[selectedNodeRow];
+    bool notice = nodeNotice && millis() - nodeNoticeMs < 5000;
+    if (showNodeDetail) {
+        char line[39];
+        advText(5, 22, String("NODE ") + d.node + "  " + nodePanel::state(d.firmware),
+                nodePanel::warning(d) ? COLOR_ORANGE : COLOR_CYAN, 2);
+        if (d.hasInfo) {
+            advText(5, 43, String("FW ") + d.info.version, COLOR_WHITE);
+            snprintf(line, sizeof(line), "Up %lus  Reset %u  Age %lus",
+                     (unsigned long)d.info.uptime_s, d.info.reset_reason,
+                     (unsigned long)(d.infoAgeMs / 1000));
+            advText(5, 55, line, COLOR_TEXT_MUTED);
+            snprintf(line, sizeof(line), "Heap %luK free / %luK min",
+                     (unsigned long)(d.info.free_heap / 1024), (unsigned long)(d.info.min_heap / 1024));
+            advText(5, 67, line, COLOR_WHITE);
+        } else {
+            advText(5, 44, d.node > CL_NODES ? "Auxiliary peer / status only" :
+                    d.firmware == NodeFirmware::Legacy ? "Older C5 / no read-only report" :
+                    "No firmware snapshot", COLOR_WHITE);
+            advText(5, 60, d.node > CL_NODES ? "Excluded from C5 updates" :
+                    "I inventory   C5 0.4.2+ for details", COLOR_TEXT_MUTED);
+        }
+        if (d.hasHealth) {
+            snprintf(line, sizeof(line), "Drops %lu  TX errors %lu",
+                     (unsigned long)d.queueDrops, (unsigned long)d.sendErrors);
+            advText(5, 81, line, nodePanel::warning(d) ? COLOR_ORANGE : COLOR_WHITE);
+        } else advText(5, 81, "No delivery health sample yet", COLOR_TEXT_MUTED);
+        snprintf(line, sizeof(line), "Saved %lu  NACK %lu", (unsigned long)d.saved, (unsigned long)d.nacks);
+        advText(5, 93, line, COLOR_WHITE);
+        String hint = d.error ? String("OTA error E") + d.error :
+                      d.online ? String("Link ") + d.rssi + " dBm" :
+                      nodes.enabled ? String("Waiting for node") : String("Link idle / last snapshot");
+        advText(5, 106, notice ? String(nodeNotice) : hint, notice || d.error ? COLOR_ORANGE : COLOR_TEXT_MUTED);
+        advText(5, 121, "BACK list   ; . select   U update", COLOR_CYAN);
+        return;
+    }
+
+    advText(5, 20, " ID   LINK  FIRMWARE   BUILD    ERR", COLOR_TEXT_MUTED);
+    for (uint8_t i = 0; i < count; i++) {
+        const auto &r = details[i];
+        int y = 33 + i * 12;
+        bool selected = i == selectedNodeRow;
+        if (selected) gfx->fillRect(1, y - 2, 238, 12, COLOR_BLUE);
+        char line[39];
+        nodePanel::row(line, r, selected, nodes.enabled);
+        advText(5, y, line, nodePanel::warning(r) ? COLOR_ORANGE :
+                selected ? COLOR_WHITE : r.online ? COLOR_CYAN : COLOR_TEXT_WARM);
+    }
+    String result;
+    bool warn = false;
+    if (notice) {
+        result = nodeNotice;
+        warn = true;
+    } else if (nodeUpdate.inventory) {
+        result = nodeUpdate.active ? String("Reading ") + nodeUpdate.completed + "/" + nodeUpdate.total +
+                                         "  No writes / up to 15s"
+                                   : String("MATCH ") + nodeUpdate.current + "  OTHER " + nodeUpdate.different +
+                                         "  LEGACY " + nodeUpdate.legacy + "  ? " + nodeUpdate.failed;
+        warn = nodeUpdate.failed;
+    } else if (nodeUpdate.total) {
+        result = String("OTA ") + nodeUpdate.completed + "/" + nodeUpdate.total +
+                 (nodeUpdate.failed ? String(" OK  ERROR E") + nodeUpdate.error :
+                                      String(" VERIFIED  ") + nodeUpdate.current + " SKIPPED");
+        warn = nodeUpdate.failed;
+    } else result = String("Bundled ") + target;
+    advText(5, 95, result, warn ? COLOR_ORANGE : COLOR_CYAN);
+    if (!nodes.writerReady || !nodes.inboxReady)
+        advText(5, 109, "NODE STORAGE OFF / T on dashboard", COLOR_ORANGE);
+    else advText(5, 109, nodeAutoState.suppressed ? "; . select  ENTER details  C enable" :
+                 "; . select  ENTER details  C link", COLOR_TEXT_MUTED);
+    advText(5, 122, wardriveStarted ? "S stop before inventory or updates" :
+            "I inventory   U one   A all base", COLOR_WHITE);
+}
+
 void refreshUi(bool force) {
     if (displaySleeping)
         return;
@@ -1523,7 +1730,7 @@ void refreshUi(bool force) {
             nodes.enabled ? String("NODES ") + nodes.online + "/" + nodes.configured : "SOLO";
         advText(150, 5, radioStatus, COLOR_AP_ACCENT);
     }
-    if (!pageMenuOpen && activeScreen == SCREEN_DASHBOARD) {
+    if (!pageMenuOpen && (activeScreen == SCREEN_DASHBOARD || activeScreen == SCREEN_NODES)) {
         uint8_t percent = ui_battery_percent(batteryMillivolts, BATTERY_EMPTY_MV, BATTERY_FULL_MV);
         uint16_t color = percent > 50 ? COLOR_GREEN : percent > 20 ? COLOR_ORANGE : COLOR_RED;
         advText(211, 5, batteryMillivolts ? String(percent) + "%" : "--%", color);
@@ -1629,97 +1836,7 @@ void refreshUi(bool force) {
         advText(164 + (73 - static_cast<int>(sats.length()) * 6 * satsSize) / 2, 79, sats,
                 COLOR_MAGENTA, satsSize);
     } else if (activeScreen == SCREEN_NODES) {
-        const char *version = advNodeImageVersion(nodeC5Bin, nodeC5BinEnd - nodeC5Bin);
-        String target = version ? String("C5 v") + version : String("INVALID C5 IMAGE");
-        if (confirmNodeUpdate) {
-            advText(5, 30, "Stop drive and", COLOR_ORANGE, 2);
-            advText(5, 50, "update nodes?", COLOR_ORANGE, 2);
-            advText(5, 82, "ENTER  Stop and update", COLOR_WHITE);
-            advText(5, 99, "BACK   Keep recording", COLOR_WHITE);
-            advText(5, 118, target, COLOR_CYAN);
-        } else if (nodeUpdate.active) {
-            uint8_t percent =
-                nodeUpdate.size
-                    ? static_cast<uint8_t>((static_cast<uint64_t>(nodeUpdate.sent) * 100) /
-                                           nodeUpdate.size)
-                    : 0;
-            const char *phase = nodeUpdate.checking ? "CHECKING NODE "
-                                : nodeUpdate.verifying ? "VERIFYING NODE " : "UPDATING NODE ";
-            advText(5, 24, String(phase) + nodeUpdate.node, COLOR_ORANGE, 2);
-            advText(5, 50,
-                    String("Node ") + (nodeUpdate.completed + nodeUpdate.failed + 1) + " of " +
-                        nodeUpdate.total + "   " + percent + "%",
-                    COLOR_CYAN);
-            gfx->drawRect(5, 70, 230, 16, COLOR_DARK_GRAY);
-            gfx->fillRect(7, 72, (226 * percent) / 100, 12, COLOR_ORANGE);
-            String detail = nodeUpdate.checking ? target + " / WAITING FOR NODE"
-                            : nodeUpdate.verifying ? String("WAITING FOR VALID BOOT")
-                            : String(nodeUpdate.sent / 1024) + " / " + (nodeUpdate.size / 1024) + " KB";
-            advText(5, 101, detail, COLOR_TEXT_MUTED);
-            advText(5, 121, "KEEP ADV + NODES POWERED", COLOR_WHITE);
-        } else {
-            advText(5, 24, String("ONLINE ") + nodes.online + "/" + nodes.configured, COLOR_GREEN,
-                    2);
-            AdvNodeDetail details[5] = {};
-            uint8_t detailCount = advNodeDetails(details, 5);
-            for (uint8_t i = 0; i < detailCount; ++i) {
-                int y = 44 + i * 12;
-                String line = String("N") + String(details[i].node) + "  ";
-                if (details[i].online) {
-                    line += String(details[i].rssi);
-                    line += " RX";
-                    line += details[i].receipts;
-                    line += " Q";
-                    line += details[i].queued;
-                    line += " S";
-                    line += details[i].saved;
-                    line += " D";
-                    line += details[i].duplicates;
-                    line += " N";
-                    line += details[i].nacks;
-                    line += " Q";
-                    line += details[i].queueDrops;
-                    line += " R";
-                    line += details[i].retries;
-                } else {
-                    line += "WAIT ";
-                    if (details[i].ageMs != UINT32_MAX) {
-                        line += details[i].ageMs / 1000;
-                        line += "s";
-                    }
-                }
-                if (details[i].online && details[i].sendErrors) {
-                    line += " E";
-                    line += details[i].sendErrors;
-                }
-                uint8_t bit = 1u << (details[i].node - 1);
-                if (nodeUpdate.failedMask & bit) {
-                    line = String("N") + details[i].node +
-                           ((nodeUpdate.unconfirmedMask & bit) ? "  BOOT UNCONFIRMED" : "  UPDATE FAILED");
-                    advText(5, y, line, COLOR_ORANGE);
-                    continue;
-                }
-                advText(5, y, line, details[i].online ? COLOR_CYAN : COLOR_TEXT_MUTED);
-            }
-            if (!detailCount)
-                advText(5, 52, "No paired nodes in NVS", COLOR_ORANGE);
-            String otaLine = nodeUpdate.failed
-                ? String("OTA ") + nodeUpdate.completed + "/" + nodeUpdate.total +
-                  " OK  E" + nodeUpdate.error + "  U RETRY"
-                : nodeUpdate.completed
-                    ? String("OTA ") + nodeUpdate.completed + "/" + nodeUpdate.total +
-                      " VERIFIED  " + nodeUpdate.current + " SKIPPED"
-                    : String("U UPDATE  ") + target + "  (BUILT IN)";
-            advText(5, 105, otaLine, nodeUpdate.failed ? COLOR_ORANGE : COLOR_TEXT_MUTED);
-            const char *nodeMode = !nodes.configured          ? "NO PAIRING IN NVS"
-                                   : !nodes.writerReady || !nodes.inboxReady ? "NODE STORAGE OFF / T ON HOME"
-                                   : nodeAutoState.suppressed ? "AUTO OFF / ENTER ENABLE"
-                                   : nodes.online             ? "AUTO: NODE CONNECTED"
-                                   : nodeAutoState.probing    ? "AUTO: SEARCHING CH6"
-                                   : nodes.enabled            ? "CLUSTER WAITING"
-                                                              : "AUTO: SOLO / WATCHING";
-            advText(5, 121, nodeMode, COLOR_ORANGE);
-        }
+        drawNodePanel(nodes, nodeUpdate);
     } else if (activeScreen == SCREEN_GPS) {
         bool hasPosition = gps.location.isValid();
         uint32_t age = gps.location.age();
@@ -5609,7 +5726,7 @@ void uploadPendingWdgFiles() {
 }
 
 void serviceUploadRequest() {
-    if (!uploadRequested || uploadRunning || advNodeWritesPending()) {
+    if (!uploadRequested || uploadRunning || advNodeWritesPending() || advNodesUpdateStatus().active) {
         return;
     }
     if (!recoverNodeWrites("/sd/wardrive")) {
@@ -5988,7 +6105,64 @@ void printSdLogSummary() {
     Serial.println("--- END SD LOG CHECK ---");
 }
 
+void printNodeStatus() {
+    AdvNodeDetail rows[5] = {};
+    uint8_t count = advNodeDetails(rows, 5);
+    auto status = advNodesUpdateStatus();
+    USB_CONSOLE.printf("ADV_NODES adv=%s link=%u active=%u inventory=%u paired=%u completed=%u failed=%u "
+                       "match=%u other=%u legacy=%u\n",
+                       FIRMWARE_VERSION, advNodesStatus().enabled, status.active, status.inventory, count, status.completed,
+                       status.failed, status.current, status.different, status.legacy);
+    for (unsigned i = 0; i < count; ++i) {
+        const auto &d = rows[i];
+        USB_CONSOLE.printf("ADV_NODE id=%u online=%u build=%s error=%u health=%u "
+                           "send_errors=%lu drops=%lu discarded=%lu retries=%lu "
+                           "duplicates=%lu batch_duplicates=%lu",
+                           d.node, d.online, nodePanel::state(d.firmware), d.error, d.hasHealth,
+                           (unsigned long)d.sendErrors, (unsigned long)d.queueDrops,
+                           (unsigned long)d.discarded, (unsigned long)d.retries,
+                           (unsigned long)d.duplicates, (unsigned long)d.batchDuplicates);
+        if (d.hasInfo)
+            USB_CONSOLE.printf(" version=%s age_s=%lu uptime_s=%lu free=%lu minimum=%lu reset=%u",
+                               d.info.version, (unsigned long)(d.infoAgeMs / 1000),
+                               (unsigned long)d.info.uptime_s, (unsigned long)d.info.free_heap,
+                               (unsigned long)d.info.min_heap, d.info.reset_reason);
+        USB_CONSOLE.println();
+    }
+}
+
 void maintenanceCommand(const String &command) {
+    if (command == "NODE_STATUS") {
+        printNodeStatus();
+        return;
+    }
+    if (advNodesUpdateStatus().active && command != "STATUS" && command != "HW") {
+        USB_CONSOLE.println("NODE_ACTION busy");
+        return;
+    }
+    if (confirmNodeUpdate && command != "STATUS" && command != "HW") confirmNodeUpdate = false;
+    if (command == "NODE_INFO" || command.startsWith("NODE_OTA")) {
+        uint8_t id = 0;
+        bool inventory = command == "NODE_INFO";
+        if (!inventory && (!command.startsWith("NODE_OTA=") ||
+            command.length() != strlen(command.c_str()) ||
+            !nodePanel::target(command.c_str() + 9, id))) {
+            USB_CONSOLE.println("Use !NODE_OTA=1 through 4 or !NODE_OTA=ALL then confirm on ADV");
+            return;
+        }
+        pageMenuOpen = false;
+        setScreen(SCREEN_NODES);
+        lastUserInputMs = millis();
+        if (displaySleeping) setDisplayAwake(true);
+        if (inventory) startNodeMaintenance(true);
+        else askNodeUpdate(id);
+        refreshUi(true);
+        return;
+    }
+    if ((command == "EJECT" || command == "FORMAT_SD") && advNodeWritesPending()) {
+        USB_CONSOLE.println("SD busy / wait for writes");
+        return;
+    }
     if (command.startsWith("SET_SSID=")) {
         provisionSdCredential("ssid", WIFI_SSID_PATH, command.substring(9), 32);
     } else if (command.startsWith("SET_PASSWORD=")) {
@@ -6055,8 +6229,6 @@ void maintenanceCommand(const String &command) {
         setCaptureMode(CAPTURE_AP);
     else if (command == "NODES")
         toggleNodeMode();
-    else if (command == "NODE_OTA")
-        startNodeUpdate();
     else if (command == "CHECK") {
         checkDrive(true);
         return;
@@ -6134,6 +6306,9 @@ void handleSerialCommands() {
             maintenance = "";
             continue;
         }
+        // Drain conflicting single-key commands instead of replaying a reboot,
+        // SD operation or upload once the node job has finished.
+        if (advNodesUpdateStatus().active || confirmNodeUpdate) continue;
         if (command == 'L' || command == 'l') {
             printSdLogSummary();
         } else if (command == 'G' || command == 'g') {
@@ -6156,6 +6331,10 @@ void handleSerialCommands() {
         } else if (command == 'T' || command == 't') {
             runSdSelfTest();
         } else if (command == 'R' || command == 'r') {
+            if (wardriveStarted || advNodeWritesPending() || uploadRequested || uploadRunning) {
+                USB_CONSOLE.println("SD REINIT busy / stop and wait for writes");
+                continue;
+            }
             Serial.println("--- SD REINIT ---");
             if (logFile) {
                 finalizeActiveLogFile();
@@ -6239,6 +6418,7 @@ void loop() {
     if (scanRunning && advNodesStatus().enabled && !advNodesCanScan(0))
         stopCaptureScan();
     advNodesService(wardriveStarted && captureMode == CAPTURE_AP && !uploadMode && sdReady);
+    finishNodeMaintenance();
     serviceNodeDisconnectAlert();
     serviceUploadRequest();
     if (!uploadRunning && !uploadMode) {
