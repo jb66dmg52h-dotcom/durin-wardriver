@@ -5,6 +5,9 @@ The original native-IDF master and prior artifacts remain as a fallback.
 
 ## Operation
 
+**ADV 0.51** adds [persistent upload history](../../docs/adv-051.md).
+The C5 stays on 0.4.2 and uses the same [node controls](../../docs/adv-050.md).
+
 The ADV boots stopped. Press **T** on the dashboard to check the SD card,
 journal and node storage, or send `!CHECK` over USB. **R** repeats the test
 and starts on success. R works before GNSS lock. Position-dependent rows
@@ -43,8 +46,8 @@ Each row retains the full raw packet, full public key, node role/name and claime
 position, route hops, RSSI/SNR, and the ADV's observation time/position. These
 files appear in the Files screen and serial dump. Upload All sends pending WiGLE
 CSV files and converts eligible MCL rows into signed `meshcore_nodes` batches in
-the same Wi-Fi session. Successful MCL files receive the same `.WDG` completion
-marker as CSV files and remain on the card by default. Selecting Upload on an
+the same Wi-Fi session. Each upload first saves a verified `.WDG` intent.
+The files and their receipts remain on the card by default. Selecting Upload on an
 individual MCL file uses that same signed path. The Nodes screen shows paired
 C5 health. The MeshCore screen shows radio activity.
 
@@ -59,8 +62,12 @@ On the dashboard use T to check, R to start, S to stop and P or Space to
 toggle. M and C remain mode shortcuts.
 The dashboard top bar shows a smoothed battery estimate from the ADV's GPIO10
 ADC and 2:1 divider. Empty/full calibration defaults are 3.30/4.10 V in config.h.
-Files: ; or , previous, . or / next; U upload or D delete, then Enter confirms;
-Tab cancels. E flushes/closes/unmounts. Always eject before removing the card.
+On **4 Files**, use **;** or **,** for the previous item and **.** or
+**/** for the next. **U** uploads and **D** deletes after Enter confirms.
+Tab cancels. **E** flushes and unmounts. Always eject before removing the card.
+
+While stopped, press **H** to open the selected file's history. **V** checks
+a held 0.51 CSV online. **S** cancels the check. Press **H** to go back.
 
 C enables encrypted ESP-NOW using the existing cluster/lab_v1 NVS pairing.
 Without pairing it stays solo. ADV listens on home channel 6 in cluster mode;
@@ -117,8 +124,9 @@ means no count was supplied for that field. These figures may be partial.
 They are separate from points, and they can include a successful batch
 even if a later batch or the local receipt write fails.
 
-The client recognizes a complete JSON object with a top-level `ok: true` or
-`success: true` as a positive reply. A duplicate requires an explicit
+An immediate success requires HTTP 200 or 201 and a complete JSON object
+with top-level `ok: true` or `success: true`, no pending job and no
+contradictory flags. A duplicate requires an explicit
 `duplicate_upload` code or flag with HTTP 409. Unknown, incomplete or
 oversized replies (over 8 KiB) do not mark files as sent. Check your
 [upload history](https://wdgwars.pl/changelog) before resubmitting.
@@ -131,16 +139,19 @@ oversized replies (over 8 KiB) do not mark files as sent. Check your
 | QUEUED | Processing is deferred. The hold survives a restart. Check WDG before retrying. |
 | LEGACY / CHANGED | Old receipt or different local contents. Check the original and WDG history. |
 | UNCHECKED | Verification deferred while recording. Pause and reopen Files. |
+| REVIEW | An upload started without a conclusive reply. Check history before any retry. |
 | REVIEW FILES | At least one file has been held for review. |
 | SERVER BUSY | The service asked the client to slow down. The pass stopped. Wait before trying again. |
 | CHECK SD | A path or receipt could not be safely processed. Keep the original and compare the file with your WDG history before changing any marker. |
 | FAILED | The file did not get a confirmed result. Check the device status and WDG history before retrying. |
 
-The ADV reads new `.CSV.WDG` and `.MCL.WDG` markers back and verifies the
-source SHA-256 before trusting a receipt. Older markers, changed files
-and queued jobs are held out of automatic retries. A local skip cannot
-authorize cleanup. An interrupted MCL can include previously acknowledged
-batches. See [receipt recovery](../../docs/adv-049.md#upgrading-an-sd-card).
+The ADV reads `.CSV.WDG` and `.MCL.WDG` markers back and verifies the
+source SHA-256 before trusting a receipt. Connection failures before the
+first POST can retry. A lost reply, rate limit or rejection after POST
+leaves a hold. Keep both files. A history check sends no observations and
+never deletes the source. A single reply cannot confirm a multi-batch MCL.
+See [history and recovery](../../docs/adv-051.md) for older cards, uncertain
+outcomes and verification requirements.
 
 The HTTPS client verifies the hostname and trust chain using an embedded
 128-root bundle generated from this Mac's public CA store. It needs network
@@ -197,7 +208,7 @@ for the ADV node manager, boot, writer, display and keypad. Protocol tests cover
 tampering, replay, challenge/session changes and lossy receipt simulations.
 The observation codec and malformed-beacon parser have 100,000 fuzz cases.
 
-The WDG host tests use C++17, pkg-config and the cJSON development package.
+The WDG host tests use C++17, pkg-config and the cJSON and OpenSSL development packages.
 Run `bash tests/run-wdg.sh` from the root. The board uses the SDK copy of
 cJSON. Run `python3 tests/test_private_files.py` to check the SD ignore rules.
 Neither check needs a board, a live account or any collected observations.

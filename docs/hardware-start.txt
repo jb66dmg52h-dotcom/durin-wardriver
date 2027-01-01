@@ -68,13 +68,23 @@ Use a spare SD card and keep your known-good firmware and settings.
     A asks to update ALL paired base nodes. Only do this when intended
     and after the first node is verified. Never unplug during an update.
 
-5   SEND BACK THE RESULTS
+5   CHECK UPLOAD HISTORY OFFLINE
+
+    Stop with S. Open 4 Files and wait for indexing. Use the arrows to
+    select a test log. Press H for history and H again for the list.
+    Restart and check the same log. Skip if no test log is available.
+    A queued receipt should stay QUEUED. An interrupted upload with
+    only its initial record should stay REVIEW. Keep the log and receipt
+    together. Do not press U or V during this check.
+
+6   SEND BACK THE RESULTS
 
     Complete REPORT.txt. Record skipped tests honestly. No live WDG
     submission is needed. Do not share raw logs, SSIDs, addresses, keys,
     coordinates, SD contents or credentials. Use the field guide for
     receipt recovery and the OTA guide for any unexpected update result.
 
+    WDG history  @BASE@/docs/adv-051.md
     Nodes guide  @BASE@/docs/adv-050.md
     SD guide     @BASE@/docs/adv-049.md
     OTA guide    @BASE@/docs/node-ota.md

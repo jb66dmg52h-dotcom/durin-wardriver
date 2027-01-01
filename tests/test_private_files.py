@@ -7,7 +7,7 @@ private = {
     "wifi_ssid.txt", "wifi_password.txt", "wdg_api_key.txt", "ADV_CFG.TXT",
     "wifi_password.txt.tmp", "wdg_api_key.txt.tmp", "ADV_CFG.TXT.TMP",
     "CL00000001.CSV", "MESH_001.MCL", "MESH_001.WDG", "N1_example.ACK",
-    "DURIN.WAL", "partitions.csv",
+    "CL00000001.CSV.WDG", "MESH_001.MCL.WDG", "DURIN.WAL", "partitions.csv",
 }
 private |= {f"local/{name.lower()}" for name in private}
 private |= {name.upper() for name in private}

@@ -8,7 +8,7 @@ C5 and SD card before relying on any build in an enclosure.
 | --- | --- | --- |
 | 0.49 | [Pre-drive checks and content-verified receipts](adv-049.md) | Missing and nearly full cards, journal recovery after interruption, real storage latency |
 | 0.50 | [Inventory, health, per-node OTA](adv-050.md) and a local diagnostic viewer | Mixed versions, a single-node trial with powered peers, skipped retry, recovery, measured memory and supply stability |
-| 0.51 | Planned WDG receipt history and reconciliation | Redacted examples of queue IDs, terminal outcomes and interrupted replies. Establish a reliable match before changing a hold or proposing a retry. |
+| 0.51 | [Offline WDG history and optional CSV verification](adv-051.md) | Spare-card restart with an interrupted receipt, on-device history controls and redacted examples of final WDG replies for existing uploads. |
 | 0.52 | Planned trip summaries and crash recovery | Synthetic journal interruption tests and power-loss trials on expendable cards. Keep reports free of credentials and location data. |
 | 0.53 | Planned offline comparison of hardware and trip reports | Mobile usability and privacy checks. The single-snapshot viewer is available in 0.50. |
 | 1.0 | Stable release candidate | Repeatable [bench results](hardware-performance.md), recovery procedure and operator sign-off |
@@ -18,8 +18,9 @@ C5 and SD card before relying on any build in an enclosure.
 Run `bash tests/run-hardware.sh` for simulated node transport, storage
 startup, keypad and screen checks. Run `bash tests/run-ui.sh` for keyboard
 behavior, `bash tests/run.sh` for protocol tests and `bash tests/run-wdg.sh`
-for offline receipts. Run `python tests/test_handoff.py` for synthetic
-handoffs and `node tests/test_cluster_health.mjs` for the local viewer.
+for offline receipts and history matching. Run `python tests/test_handoff.py`
+for synthetic handoffs and `node tests/test_cluster_health.mjs` for the
+local viewer.
 The Firmware workflow also builds the original master and standalone C5,
 checks the paired build, replays flash plans without a board and confirms
 a changed node application replaces the embedded copy.

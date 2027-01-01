@@ -28,6 +28,11 @@ Mark each PASS / FAIL / SKIPPED. Add the displayed result or reason.
 [       ] New I reports MATCH and version @C5@ for the updated node
 [       ] Optional repeat skips the already current node
 [       ] Optional A checks all base nodes and skips identical builds
+[       ] While stopped, H in 4 Files opens history and H returns
+[       ] Same local receipt status after restart, if available
+
+History status before and after restart (labels only)
+Omit filenames, job IDs, raw replies and account details.
 
 Selected node ID and version before update
 Optional OTA results

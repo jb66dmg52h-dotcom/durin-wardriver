@@ -31,6 +31,7 @@
 #include "config.h"
 #include "node_writer.h"
 #include "wdg_http.h"
+#include "wdg_history.h"
 #include "wdg_receipt.h"
 static uint32_t nodeDrive;
 #include "../../common/node_auto.h"
@@ -359,6 +360,15 @@ struct StorageFileItem {
     WdgResult receipt = WdgResult::Pending;
 };
 
+struct HistoryPanel {
+    bool open = false;
+    String path;
+    WdgResult state = WdgResult::Pending;
+    wdg::UploadRecord record;
+    const char *message = nullptr;
+    bool verifiable() const { return path.endsWith(".CSV") && record.canVerify(); }
+} historyPanel;
+
 using UploadCandidate = wdg::Candidate;
 using UploadQueueStats = wdg::QueueStats;
 
@@ -527,6 +537,9 @@ uint8_t meaningfulWifiFailureReason();
 LinkTarget scanForLinkSsid(const String &ssid);
 void invalidateStorageList();
 void setStorageNotice(const String &notice);
+String fileNameFromPath(const String &path);
+void openUploadHistory();
+void verifyUploadHistory();
 void loadStorageFileList(bool force = false);
 void serviceStorageFileIndex();
 void moveStorageSelection(int delta);
@@ -1149,6 +1162,7 @@ void setScreen(UiScreen screen) {
         return;
     }
     showDriveCheck = false;
+    historyPanel.open = false;
     confirmNodeUpdate = showNodeDetail = false;
     nodeNotice = nullptr;
     if (activeScreen == SCREEN_STORAGE && screen != SCREEN_STORAGE &&
@@ -1375,6 +1389,14 @@ void serviceButtons() {
         refreshUi(true);
         return;
     }
+    if (activeScreen == SCREEN_STORAGE && historyPanel.open) {
+        if (key == 'h' || key == '\b' || key == 96 || key == '\t')
+            historyPanel.open = false;
+        else if (key == 'v' && historyPanel.verifiable())
+            verifyUploadHistory();
+        refreshUi(true);
+        return;
+    }
     if (activeScreen == SCREEN_SETTINGS && handleSettingsKey(key)) {
         refreshUi(true);
         return;
@@ -1501,7 +1523,10 @@ void serviceButtons() {
     } else if (key == 'e' && activeScreen == SCREEN_STORAGE)
         ejectStorage();
     else if (activeScreen == SCREEN_STORAGE) {
-        if (key == ';' || key == ',') {
+        if (key == 'h') {
+            storageActionMode = false;
+            openUploadHistory();
+        } else if (key == ';' || key == ',') {
             storageActionMode = false;
             moveStorageSelection(-1);
         } else if (key == '.' || key == '/') {
@@ -1707,6 +1732,32 @@ void drawNodePanel(const AdvNodesStatus &nodes, const AdvNodeUpdateStatus &nodeU
             "I inventory   U one   A all base", COLOR_WHITE);
 }
 
+void drawUploadHistory() {
+    const auto &panel = historyPanel;
+    const auto &r = panel.record;
+    advText(5, 21, fileNameFromPath(panel.path).substring(0, 37), COLOR_CYAN);
+    String line = panel.state == WdgResult::Pending ? "NO RECEIPT" : wdg::label(panel.state);
+    if (r.status) line += String(" HTTP ") + r.status;
+    if (r.phase == 'V') line += "  VERIFIED";
+    else if (r.posts) line += String(" POSTs ") + r.posts;
+    advText(5, 34, line, wdg::delivered(panel.state) ? COLOR_GREEN : COLOR_ORANGE);
+    auto count = [](int64_t n) { return n < 0 ? String("-") : String(n); };
+    advText(5, 47, String("Import ") + count(r.reported.imported) +
+                   " Capture " + count(r.reported.captured));
+    advText(5, 60, String("Dup ") + count(r.reported.duplicates) +
+                   " Reject " + count(r.reported.rejected));
+    String job = r.job;
+    advText(5, 73, job.length() ? String("Job ") + job.substring(0, 33) : String("Job -"));
+    advText(5, 86, job.substring(33), COLOR_TEXT_MUTED);
+    const char *note = panel.message ? panel.message :
+        r.phase == 'I' ? "Interrupted / check WDG" :
+        r.phase && !wdg::delivered(r.result) ? "Held / check WDG before any resend" :
+        r.phase ? "WDG totals are not points" : "No detailed history for this file";
+    advText(5, 100, uploadRunning ? "Checking WDG history..." : note, COLOR_ORANGE);
+    advText(5, 118, uploadRunning ? "S cancel" :
+            panel.verifiable() ? "V verify online    H back" : "H back", COLOR_CYAN);
+}
+
 void refreshUi(bool force) {
     if (displaySleeping)
         return;
@@ -1862,6 +1913,8 @@ void refreshUi(bool force) {
         advText(5, 83, stamp);
         advText(5, 99, String("UART ") + activeGpsBaud + " RX15");
         advText(5, 118, String("Checksum errors ") + gps.failedChecksum(), COLOR_TEXT_MUTED);
+    } else if (activeScreen == SCREEN_STORAGE && historyPanel.open) {
+        drawUploadHistory();
     } else if (activeScreen == SCREEN_STORAGE) {
         loadStorageFileList();
         SdCapacity storageCapacity;
@@ -1883,7 +1936,7 @@ void refreshUi(bool force) {
             advText(5, 41 + row * 14, item.name.substring(0, 25) + " " + wdg::label(item.receipt));
         }
         advText(5, 98, storageNotice.substring(0, 38), COLOR_ORANGE);
-        advText(5, 112, "ARROWS browse U upload D delete", COLOR_TEXT_MUTED);
+        advText(5, 112, "ARROWS browse H history U send D del", COLOR_TEXT_MUTED);
         advText(5, 125, "SHIFT+D all E eject ENTER confirm", COLOR_TEXT_MUTED);
     } else if (activeScreen == SCREEN_UPLOADS) {
         advText(5, 25, uploadStatusText.substring(0, 19),
@@ -1902,7 +1955,7 @@ void refreshUi(bool force) {
         } else {
             advText(5, 101, "File results. Check WDG for points.", COLOR_GREEN);
         }
-        advText(5, 116, "ENTER/U upload all; S cancel", COLOR_TEXT_MUTED);
+        advText(5, 116, "U upload all  S stop  4 > H history", COLOR_TEXT_MUTED);
     } else if (activeScreen == SCREEN_SETTINGS) {
         const char *labels[] = {"WIFI",        "PASSWORD",  "THEME",       "LED",   "SAVER",
                                 "PICKUP WAKE", "MESH BEEP", "AXON DETECT", "CONFIG"};
@@ -4219,11 +4272,42 @@ void setStorageNotice(const String &notice) {
     storageNoticeMs = millis();
 }
 
-WdgResult finishWdgFile(const String &path, const wdg::FileId &before,
+// Before the first byte of a POST, persist and reread the hold. A failed
+// handshake is retryable. A failed send may already have reached the server.
+WdgResult startWdgPost(const String &path, wdg::UploadRecord &record) {
+    if (uploadCancelRequested) return WdgResult::Failed;
+    if (!record.posts) {
+        record.phase = 'I';
+        auto state = wdg::appendRecord(SD, path.c_str(), record, serviceReceiptRead);
+        invalidateStorageList();
+        if (state != WdgResult::Uncertain) return state;
+    }
+    if (uploadCancelRequested) return WdgResult::Uncertain;
+    ++record.posts;
+    return WdgResult::Pending;
+}
+
+void captureWdgReply(wdg::UploadRecord &record, const wdg::Reply &reply) {
+    record.reported.add(reply.reported);
+    record.conflict |= reply.conflict;
+    memcpy(record.job, reply.job, sizeof(record.job));
+}
+
+WdgResult finishWdgFile(const String &path, wdg::UploadRecord &record,
                         WdgResult result, int status) {
     if (uploadCancelRequested)
-        return WdgResult::Failed;
-    result = wdg::saveReceipt(SD, path.c_str(), before, result, status, serviceReceiptRead);
+        return record.phase ? WdgResult::Uncertain : WdgResult::Failed;
+    if (record.posts) {
+        record.phase = 'O';
+        record.status = status >= 100 && status <= 599 ? status : 0;
+        bool resolved = wdg::delivered(result) || result == WdgResult::Queued;
+        record.result = resolved && !record.conflict ? result : WdgResult::Uncertain;
+        auto saved = wdg::appendRecord(SD, path.c_str(), record, serviceReceiptRead);
+        if (saved != WdgResult::Uncertain || result != WdgResult::Throttled)
+            result = saved;
+    } else if (result == WdgResult::Skipped) {
+        result = wdg::saveReceipt(SD, path.c_str(), record.file, result, status, serviceReceiptRead);
+    }
     invalidateStorageList();
     if (result == WdgResult::CheckSD)
         Serial.println("WDG receipt write or verification failed");
@@ -4493,6 +4577,23 @@ void confirmStorageAction() {
     } else {
         deleteAllStorageFiles();
     }
+}
+
+void openUploadHistory() {
+    if (wardriveStarted || advNodeWritesPending() || uploadRequested) {
+        setStorageNotice("STOP AND FINISH WRITES FIRST");
+        return;
+    }
+    if (!sdReady || storageListDirty || storageIndexRunning || storageIndexStartPending ||
+        storageSelectedIndex >= storageFileCount) {
+        setStorageNotice(storageIndexRunning || storageIndexStartPending ? "INDEXING" : "NO FILE");
+        return;
+    }
+    historyPanel.path = storageFiles[storageSelectedIndex].path;
+    historyPanel.message = nullptr;
+    historyPanel.state = wdg::readReceipt(SD, historyPanel.path.c_str(), serviceReceiptRead,
+                                          true, &historyPanel.record);
+    historyPanel.open = true;
 }
 
 void uploadSelectedStorageFile() {
@@ -5299,7 +5400,8 @@ bool buildMeshEnvelope(const String &records, const String &apiKey, String &enve
     return true;
 }
 
-wdg::Reply finishWdgRequest(WardriverSecureClient &client, bool sent) {
+wdg::Reply finishWdgRequest(WardriverSecureClient &client, bool sent,
+                            std::unique_ptr<char[]> *history = nullptr) {
     wdg::Reply reply;
     if (sent && waitForClientData(client, WDG_UPLOAD_TIMEOUT_MS)) {
         const uint32_t started = millis();
@@ -5313,9 +5415,10 @@ wdg::Reply finishWdgRequest(WardriverSecureClient &client, bool sent) {
                 delay(9);
             }
             return -2;
-        });
+        }, history);
     }
     client.stop();
+    if (history) return reply;
     uploadLastHttpStatus = reply.status;
     if (uploadCancelRequested) {
         reply.result = WdgResult::Failed;
@@ -5338,7 +5441,9 @@ bool retryWdgRequest(const wdg::Reply &reply, uint8_t attempt) {
     return !uploadCancelRequested;
 }
 
-WdgResult postMeshBatch(const String &records, uint8_t recordCount, const String &apiKey) {
+WdgResult postMeshBatch(const String &records, uint8_t recordCount, const String &apiKey,
+                        const String &path, wdg::UploadRecord &record) {
+    uploadLastHttpStatus = 0;
     for (uint8_t attempt = 1; attempt <= WDG_UPLOAD_MAX_ATTEMPTS && !uploadCancelRequested;
          ++attempt) {
         String body;
@@ -5371,10 +5476,19 @@ WdgResult postMeshBatch(const String &records, uint8_t recordCount, const String
             request += "\r\nContent-Type: application/json\r\nContent-Length: ";
             request += body.length();
             request += "\r\n\r\n";
+            auto gate = startWdgPost(path, record);
+            if (gate != WdgResult::Pending) {
+                client.stop();
+                return gate;
+            }
             sent = clientPrintAll(client, request) && clientPrintAll(client, body);
             client.flush();
         }
         auto reply = finishWdgRequest(client, sent);
+        if (connected) {
+            captureWdgReply(record, reply);
+            return reply.result;
+        }
         if (!retryWdgRequest(reply, attempt))
             return reply.result;
     }
@@ -5382,8 +5496,8 @@ WdgResult postMeshBatch(const String &records, uint8_t recordCount, const String
 }
 
 WdgResult uploadMeshToWdg(const String &meshPath, const String &apiKey) {
-    wdg::FileId before;
-    auto state = beginWdgFile(meshPath, before);
+    wdg::UploadRecord upload;
+    auto state = beginWdgFile(meshPath, upload.file);
     if (state != WdgResult::Pending) return state;
     File file = SD.open(meshPath, FILE_READ);
     if (!file)
@@ -5404,7 +5518,7 @@ WdgResult uploadMeshToWdg(const String &meshPath, const String &apiKey) {
     uint32_t skipped = 0;
     wdg::MeshSummary summary;
     auto sendBatch = [&]() {
-        WdgResult result = postMeshBatch(records, batchCount, apiKey);
+        WdgResult result = postMeshBatch(records, batchCount, apiKey, meshPath, upload);
         summary.record(result, uploadLastHttpStatus);
         return wdg::delivered(result);
     };
@@ -5424,7 +5538,7 @@ WdgResult uploadMeshToWdg(const String &meshPath, const String &apiKey) {
         if (batchCount >= WDG_MESH_BATCH_RECORDS) {
             if (!sendBatch()) {
                 file.close();
-                return finishWdgFile(meshPath, before, summary.result, summary.status);
+                return finishWdgFile(meshPath, upload, summary.result, summary.status);
             }
             records.remove(0);
             batchCount = 0;
@@ -5438,16 +5552,16 @@ WdgResult uploadMeshToWdg(const String &meshPath, const String &apiKey) {
     if (!complete)
         return WdgResult::CheckSD;
     if (batchCount && !sendBatch())
-        return finishWdgFile(meshPath, before, summary.result, summary.status);
+        return finishWdgFile(meshPath, upload, summary.result, summary.status);
     Serial.printf("WDG mesh eligible=%lu skipped=%lu batches=%lu\n",
                   static_cast<unsigned long>(eligible), static_cast<unsigned long>(skipped),
                   static_cast<unsigned long>(summary.batches));
-    return finishWdgFile(meshPath, before, summary.result, summary.status);
+    return finishWdgFile(meshPath, upload, summary.result, summary.status);
 }
 
 WdgResult uploadCsvToWdg(const String &csvPath, const String &apiKey) {
-    wdg::FileId before;
-    auto state = beginWdgFile(csvPath, before);
+    wdg::UploadRecord upload;
+    auto state = beginWdgFile(csvPath, upload.file);
     if (state != WdgResult::Pending) return state;
     for (uint8_t attempt = 1; attempt <= WDG_UPLOAD_MAX_ATTEMPTS && !uploadCancelRequested;
          ++attempt) {
@@ -5459,7 +5573,7 @@ WdgResult uploadCsvToWdg(const String &csvPath, const String &apiKey) {
         }
 
         uint32_t fileSize = file.size();
-        if (fileSize != before.size) {
+        if (fileSize != upload.file.size) {
             file.close();
             return WdgResult::Changed;
         }
@@ -5516,6 +5630,12 @@ WdgResult uploadCsvToWdg(const String &csvPath, const String &apiKey) {
             request += contentLength;
             request += "\r\n\r\n";
 
+            auto gate = startWdgPost(csvPath, upload);
+            if (gate != WdgResult::Pending) {
+                client.stop();
+                file.close();
+                return gate;
+            }
             sent = clientPrintAll(client, request) && clientPrintAll(client, head);
             uint8_t buffer[WDG_UPLOAD_BUFFER_BYTES];
             uint32_t fileBytesSent = 0;
@@ -5549,12 +5669,113 @@ WdgResult uploadCsvToWdg(const String &csvPath, const String &apiKey) {
             refreshUi(true);
         }
         auto reply = finishWdgRequest(client, sent);
-        if (wdg::delivered(reply.result) || reply.result == WdgResult::Queued)
-            return finishWdgFile(csvPath, before, reply.result, reply.status);
+        if (connected) {
+            captureWdgReply(upload, reply);
+            return finishWdgFile(csvPath, upload, reply.result, reply.status);
+        }
         if (!retryWdgRequest(reply, attempt))
             return reply.result;
     }
     return WdgResult::Failed;
+}
+
+// This request never sends a log, filename, job ID or file digest. Compare
+// the small recent window locally and discard it before returning to Files.
+const char *checkRecentUploads(const String &key) {
+    std::unique_ptr<char[]> body;
+    {
+        WardriverSecureClient client;
+        client.setCACertBundle(trustRoots, trustRootsEnd - trustRoots);
+        client.setHandshakeTimeout(WDG_TLS_CONNECT_TIMEOUT_MS / 1000UL);
+        if (!connectTlsCooperatively(client, WDG_UPLOAD_HOST, WDG_UPLOAD_PORT,
+                                      WDG_TLS_CONNECT_TIMEOUT_MS)) {
+            client.stop();
+            return "TLS failed / held";
+        }
+        client.setIoTimeout(WDG_SOCKET_IO_TIMEOUT_MS);
+        String request;
+        if (!request.reserve(key.length() + 200)) return "Low memory / held";
+        request = "GET /api/upload-history?limit=5 HTTP/1.1\r\nHost: ";
+        request += WDG_UPLOAD_HOST;
+        request += "\r\nAccept: application/json\r\nConnection: close\r\nX-API-Key: ";
+        request += key;
+        request += "\r\n\r\n";
+        auto reply = finishWdgRequest(client, !uploadCancelRequested && clientPrintAll(client, request),
+                                      &body);
+        if (reply.status == 401 || reply.status == 403) return "Check WDG key / held";
+        if (reply.status == 429) return "Busy / try later";
+        if (reply.status != 200 || !body) return "Unreadable reply / held";
+    }
+    if (uploadCancelRequested) return "Cancelled";
+    auto &panel = historyPanel;
+    auto &r = panel.record;
+    char digest[65];
+    for (size_t i = 0; i < sizeof(r.file.sha); ++i)
+        snprintf(digest + 2 * i, 3, "%02x", unsigned(r.file.sha[i]));
+    String name = fileNameFromPath(panel.path);
+    auto match = wdg::matchHistory(body.get(), {name.c_str(), r.file.size, digest, r.job, false});
+    body.reset();
+    switch (match.state) {
+    case wdg::HistoryMatch::Missing: return "Not in recent 5 / held";
+    case wdg::HistoryMatch::Possible: return "Possible match / held";
+    case wdg::HistoryMatch::Ambiguous: return "Conflicting results / held";
+    case wdg::HistoryMatch::Waiting: return "Still processing / held";
+    case wdg::HistoryMatch::Rejected: return "Check WDG result / held";
+    case wdg::HistoryMatch::Confirmed: break;
+    default: return "Unknown reply / held";
+    }
+    auto confirmed = r;
+    confirmed.phase = 'V';
+    confirmed.result = WdgResult::Sent;
+    confirmed.reported = match.reported;
+    auto saved = wdg::appendRecord(SD, panel.path.c_str(), confirmed, serviceReceiptRead);
+    if (saved != WdgResult::Sent) {
+        panel.state = saved;
+        panel.record = wdg::UploadRecord{};
+        return "Reopen history / check SD";
+    }
+    panel.state = saved;
+    panel.record = confirmed;
+    return "WDG confirmed / file kept";
+}
+
+void verifyUploadHistory() {
+    auto &panel = historyPanel;
+    if (!panel.open || !panel.verifiable()) return;
+    if (!sdReady || wardriveStarted || advNodeWritesPending() || uploadRequested ||
+        uploadRunning || !recoverNodeWrites("/sd/wardrive")) {
+        panel.message = "Check SD and stop first";
+        return;
+    }
+    panel.state = wdg::readReceipt(SD, panel.path.c_str(), serviceReceiptRead, true, &panel.record);
+    if (!panel.verifiable()) {
+        panel.message = "Receipt changed / check SD";
+        return;
+    }
+    LinkConfig config = loadLinkConfig();
+    if (const char *missing = ui_missing_upload_config(config.ssid.length(), config.apiKey.length())) {
+        panel.message = missing;
+        return;
+    }
+    if (config.apiKey.indexOf('\r') >= 0 || config.apiKey.indexOf('\n') >= 0) {
+        panel.message = "Check WDG key";
+        return;
+    }
+    auto previousState = uploadState;
+    String previousStatus = uploadStatusText;
+    uploadRunning = uploadMode = true;
+    uploadCancelRequested = false;
+    prepareForUpload();
+    releaseUiFramebuffer();
+    panel.message = connectUploadWifi(config.ssid, config.password) && !uploadCancelRequested
+                    ? checkRecentUploads(config.apiKey) : "WiFi failed / held";
+    if (uploadCancelRequested) panel.message = "Cancelled / reopen to recheck";
+    WiFi.disconnect(false, true);
+    uploadRunning = uploadMode = uploadCancelRequested = false;
+    uploadState = previousState;
+    uploadStatusText = previousStatus;
+    restoreCaptureRadio();
+    restoreUiFramebuffer();
 }
 
 void prepareForUpload() {

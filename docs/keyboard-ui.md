@@ -5,6 +5,10 @@ and [0.50 node controls](adv-050.md). In Nodes, Enter opens details,
 I checks inventory, U prompts for one C5 and A prompts for all base nodes.
 Stop recording before maintenance.
 
+On [ADV 0.51](adv-051.md), open **4 Files**, highlight a log and press
+**H** for local upload history. **V** checks a held CSV online when
+available. **S** cancels the check. Press **H** to return to Files.
+
 ## Original native-IDF master
 
 Seven full-screen pages follow `ui-concept.png`: Session, Nodes, GNSS, Storage,

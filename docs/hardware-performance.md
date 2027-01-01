@@ -81,7 +81,16 @@ serial output can contain private information.
 | `keypad`, `polls`, `errors`, `overflows`, `recoveries` | Ready state, serviced polls, runtime I/O errors, FIFO overflows and successful reinitializations. |
 | `writer`, `inbox` | ADV 0.49 node writer task and receive queue initialization. Use `!CHECK` while stopped to test storage. |
 
-## ADV 0.50 cluster check
+## ADV 0.51 upload history check
+
+Use a spare SD card. While stopped, open **4 Files** and press **H** on
+the same log before and after restarting the ADV. Compare the status
+and whether the history page opens and closes cleanly. Do not send a
+log during this test. For a held CSV, leave **V** for a separate online
+check with the account owner. Record only status labels and any screen
+or storage problems. See the [history guide](adv-051.md).
+
+## ADV 0.50 and 0.51 cluster check
 
 Use **2 Nodes → I** before any update. Compare the [node detail
 screen](adv-050.md) with `!NODE_STATUS` before and after each test.

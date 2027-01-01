@@ -4,7 +4,19 @@ Public source for the Durin standalone-first passive wardriver: Cardputer ADV
 master, ESP32-C5 nodes, GNSS, SD logging, Wi-Fi/BLE capture, ESP-NOW clustering,
 and receive-only MeshCore support.
 
-## ADV 0.50 and C5 0.4.2
+## ADV 0.51 and C5 0.4.2
+
+**Check an upload without sending it again.** Stop with **S**, open
+**4 Files**, select the log and press **H** for local receipt history.
+For a held 0.51 CSV, **V** checks the latest five WDG uploads online.
+A missing or uncertain match leaves the file on hold. Keep the log and
+its `.WDG` marker together. Read the [0.51 guide](docs/adv-051.md)
+before retrying an interrupted upload.
+
+### Cluster maintenance
+
+The C5 version is unchanged from ADV 0.50. No node update is needed for
+the new history screen.
 
 Install the ADV first. Stop with **S**, open **2 Nodes** and press **I**
 for a read-only inventory. Select a node with **;** or **.** and press
@@ -84,4 +96,4 @@ The Cardputer boots in solo mode even with paired nodes, sweeps 2.4 GHz channels
 
 Run host checks with `./tests/run.sh`; build targets with `./tools/build.sh master` and `./tools/build.sh node-c5` after exporting the pinned ESP-IDF environment.
 
-The seven-page ADV keyboard dashboard provides manual start/stop, page navigation, runtime solo/cluster switching, SD flush/eject, Upload All, and a live MeshCore reception page. GPS lock marks capture ready but never starts it. The same control starts and stops AP/BLE plus MeshCore reception; Upload All sends pending WiGLE CSV and signed MeshCore MCL batches in one Wi-Fi session. See [keyboard controls and validation status](docs/keyboard-ui.md). The [GNSS page](docs/gnss.md) receives checksummed position, satellite, UTC, altitude and HDOP data from the cap, with no-fix and stale-fix handling. Downloaded prior-art source stays in references/ with original licences, separate from firmware. Evidence snapshots have SHA256 inventories. Do not distribute reference sources as original code.
+The ADV keyboard dashboard provides manual start/stop, page navigation, runtime solo/cluster switching, SD flush/eject, Upload All, and a live MeshCore reception page. GPS lock marks capture ready but never starts it. The same control starts and stops AP/BLE plus MeshCore reception; Upload All sends pending WiGLE CSV and signed MeshCore MCL batches in one Wi-Fi session. See [keyboard controls and validation status](docs/keyboard-ui.md). The [GNSS page](docs/gnss.md) receives checksummed position, satellite, UTC, altitude and HDOP data from the cap, with no-fix and stale-fix handling. Downloaded prior-art source stays in references/ with original licences, separate from firmware. Evidence snapshots have SHA256 inventories. Do not distribute reference sources as original code.
