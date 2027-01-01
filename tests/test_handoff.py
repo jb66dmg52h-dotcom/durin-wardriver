@@ -11,7 +11,7 @@ import prepare_handoff as handoff
 
 ADV, C5 = handoff.ADV, handoff.C5
 COMMIT = "12345678" * 5
-VERSION = "1.23"
+VERSION = handoff.adv_version()
 
 
 class HandoffTests(unittest.TestCase):
@@ -84,6 +84,8 @@ class HandoffTests(unittest.TestCase):
             "extra C5 file": {"extra": C5},
             "unrelated version string": {"adv": b"library " + VERSION.encode() + b"\0" + self.c5},
             "wrong ADV version": {"adv": b"stale\0" + self.c5},
+            "previous ADV release": {"adv": b"DURIN ADV 1.0\0" + self.c5},
+            "longer ADV version": {"adv": b"DURIN ADV " + VERSION.encode() + b"0\0" + self.c5},
             "ADV label only in C5": {"adv": b"old\0" + misleading, "c5": misleading},
             "wrong C5 version": {"adv": self.adv.replace(self.c5, wrong_node), "c5": wrong_node},
             "duplicate C5 app": {"adv": self.adv + self.c5},

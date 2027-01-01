@@ -16,7 +16,7 @@ c++ -std=c++17 -Wall -Wextra -Werror -g -fsanitize=address,undefined \
   tests/test_writer_start.cpp -o tests/build/test_writer_start
 tests/build/test_writer_start
 
-for test in trip_archive trip_session drive_panel wdg_panel; do
+for test in trip_archive trip_session drive_panel drive_alerts wdg_panel; do
   c++ -std=c++17 -Wall -Wextra -Werror -g -fsanitize=address,undefined \
     -Ifirmware/adv-wardriver/src -Itests/node-writer-host \
     "tests/test_${test}.cpp" -o "tests/build/test_${test}"

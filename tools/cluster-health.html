@@ -160,7 +160,7 @@ footer {font-size:13px; margin-top:25px; color:var(--sub)}
 <main>
 <header>
   <div class="brand"><svg width="33" height="28" viewBox="0 0 34 28" aria-hidden="true"><path d="M1 20h6l5-15 6 19 5-13 4 9h6" fill="none" stroke="currentColor" stroke-width="3" stroke-linejoin="round"/></svg><b>DURIN</b></div>
-  <span class="source">Offline viewer · 1.0</span>
+  <span class="source" id="viewerLabel">Offline viewer</span>
 </header>
 <section id="entry">
   <div class="heading">
@@ -221,6 +221,7 @@ footer {font-size:13px; margin-top:25px; color:var(--sub)}
 <footer>Nothing is sent to Durin or WDG. Clear removes both inputs and the results. Only Save comparison creates a report file.</footer>
 </main>
 <script id="reader">
+const viewerVersion = "1.1";
 const sample = [
     "ADV_CHECK result=READY free_mib=12668 writer=1 inbox=1 cluster=1 gps=0 battery_mv=3950 online=0/3",
     "ADV_HW reset=1 battery_mv=3950 heap=87100 largest=32768 minimum=60416 canvas=1 frames=98 skipped=14 rows=1856 present_max_us=21900 sd_hz=4000000 flushes=4 flush_max_us=3400 keypad=1 polls=52 errors=0 overflows=0 recoveries=0 writer=1 inbox=1",
@@ -616,7 +617,7 @@ function buildComparison(before, after, sameBoot = false) {
 const columnNames = ["Measurement", ...sideNames, "Change"];
 function serialize(model, isSample = false) {
     const fields = values => model.columns.map(i => values[i]).join("\t");
-    const lines = ["Durin 1.0 · " + (isSample ? "SIMULATED DATA · " : "") + model.title,
+    const lines = ["Durin " + viewerVersion + " · " + (isSample ? "SIMULATED DATA · " : "") + model.title,
                    model.context, ...model.warnings];
     if (model.restart) lines.push("", "Restart check · " + model.restart.status, model.restart.message);
     for (const s of model.sections) lines.push("", s.title, s.note, fields(columnNames), ...s.rows.map(fields));
@@ -625,6 +626,7 @@ function serialize(model, isSample = false) {
 </script>
 <script>
 const byId = id => document.getElementById(id);
+byId("viewerLabel").textContent = "Offline viewer · " + viewerVersion;
 const boxes = [byId("input"), byId("after")];
 const sameBoot = byId("sameBoot");
 const fileInput = byId("file");
@@ -751,7 +753,7 @@ byId("sample").onclick = () => {
     const trip = "ADV_TRIP v=1 state=COMPLETE slot=1 count=2 seconds=720 meters=970 ap=18 bt=6 nodes=4 mesh=2 duplicates=4 rows=24 gps_rows=18 files=1 write_error=0 history_error=0";
     const [, hardware, header, ...peers] = sample.split("\n");
     function example(stamp, hw) {
-        return ["ADV_REPORT " + stamp, trip, hw, header.replace("adv=0.50","adv=1.0"),
+        return ["ADV_REPORT " + stamp, trip, hw, header.replace(/adv=\S+/, "adv=" + viewerVersion),
                 ...peers, "ADV_END " + stamp].join("\n");
     }
     reports = readPair(

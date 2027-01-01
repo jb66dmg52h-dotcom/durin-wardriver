@@ -1,12 +1,15 @@
 # Durin roadmap
 
-**ADV 1.0** simplifies the AP dashboard, trip summary and WDG results.
-Start with the [quick guide](adv-100.md) or [download the fork release](releases.md).
-C5 stays at 0.4.2. The screens use the same controls and upload process.
-WDG still determines points.
+**ADV 1.1** is in [PR #5](https://github.com/jb66dmg52h-dotcom/durin-wardriver/pull/5).
+Start with the [1.1 quick guide](adv-110.md). The opening screen shows
+the current setup and any previous trip warning. Save labels account
+for both data and summary writes, and optional trip sounds are available
+in Settings. WDG separates confirmed, queued and skipped results.
+C5 stays at 0.4.2. The [published release](releases.md) is still 1.0.
 
 ## What still needs hardware testing
 
+Check the startup panel, final save label, restart and optional alerts.
 Use the [short handoff](releases.md#hardware-handoff) with a spare SD
 card. Check that the dashboard is legible, the AP total includes node
 rows and the GPS display makes sense with and without position data.
@@ -22,6 +25,7 @@ A passing build alone cannot establish these results or WDG credit.
 
 | ADV | Guide |
 | --- | --- |
+| 1.0 | [Trip dashboard and WDG basics](adv-100.md) |
 | 0.54 | [USB snapshots and restart checks](adv-054.md) |
 | 0.53 | [Compare reports offline](adv-053.md) |
 | 0.52 | [Saved trip summaries and recovery](adv-052.md) |

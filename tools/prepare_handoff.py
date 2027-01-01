@@ -12,12 +12,31 @@ ADV = "durin-cardputer-adv"
 C5 = "durin-xiao-esp32c5"
 
 
+def adv_version():
+    config = (ROOT / "firmware/adv-wardriver/src/config.h").read_text(encoding="utf-8")
+    versions = re.findall(r'^#define DURIN_ADV_VERSION "([^"]+)"', config, re.MULTILINE)
+    if len(versions) != 1:
+        raise ValueError("Expected one configured ADV version")
+    return versions[0]
+
+
 def c5_version():
     config = (ROOT / "firmware/node-c5/CMakeLists.txt").read_text(encoding="utf-8")
     match = re.search(r'^\s*set\s*\(\s*PROJECT_VER\s+"([^"]+)"\s*\)', config, re.MULTILINE)
     if not match:
         raise ValueError("Cannot determine the configured C5 version")
     return match.group(1)
+
+
+def verify_versions(image, payload, version):
+    # A version string in the embedded node cannot identify the ADV.
+    label = b"DURIN ADV " + version.encode("ascii") + b"\0"
+    if image.count(label) <= payload.count(label):
+        raise ValueError("Wrong ADV version")
+    node_version = c5_version()
+    if not payload[48:80].startswith(node_version.encode("ascii") + b"\0"):
+        raise ValueError("Wrong C5 version")
+    return node_version
 
 
 def is_link(path):
@@ -54,13 +73,7 @@ def stage(source, out, sha, version, repo, run):
         image = files[f"{ADV}/firmware.bin"]
         if image.count(payload) != 1 or b"DURIN_CI_INCREMENTAL_NODE" in image:
             raise ValueError("Expected the original clean embedded C5 application")
-        # A version string in the embedded node cannot identify the ADV.
-        label = b"DURIN ADV " + version.encode("ascii") + b"\0"
-        if image.count(label) <= payload.count(label):
-            raise ValueError("Wrong ADV version")
-        node_version = c5_version()
-        if not payload[48:80].startswith(node_version.encode("ascii") + b"\0"):
-            raise ValueError("Wrong C5 version")
+        node_version = verify_versions(image, payload, version)
     files[f"recovery-only/{C5}.zip"] = packages[C5]
     files["CLUSTER-HEALTH.html"] = (ROOT / "tools" / "cluster-health.html").read_bytes()
     base = f"https://github.com/{repo}"
@@ -106,8 +119,6 @@ def stage(source, out, sha, version, repo, run):
 
 if __name__ == "__main__":
     head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
-    config = (ROOT / "firmware/adv-wardriver/src/config.h").read_text(encoding="utf-8")
-    version = re.search(r'^#define DURIN_ADV_VERSION "([^"]+)"', config, re.MULTILINE).group(1)
-    stage(ROOT / "artifacts/release", ROOT / "artifacts/handoff", head, version,
+    stage(ROOT / "artifacts/release", ROOT / "artifacts/handoff", head, adv_version(),
           os.getenv("GITHUB_REPOSITORY", "jb66dmg52h-dotcom/durin-wardriver"),
           os.getenv("GITHUB_RUN_ID"))

@@ -1,6 +1,6 @@
-# Cardputer ADV 1.0 and C5 nodes
+# Cardputer ADV 1.1 and C5 nodes
 
-[Quick guide](../../docs/adv-100.md) · [Install](../../docs/releases.md) · [First-time pairing](../../docs/build-and-provision.md)
+[Quick guide](../../docs/adv-110.md) · [1.1 handoff](../../docs/releases.md#hardware-handoff) · [First-time pairing](../../docs/build-and-provision.md)
 
 ## Operation
 
@@ -11,7 +11,9 @@ position coverage across all saved CSV rows. **GPS FIX** shows the current
 status. **PAIRED** shows configured boards while the link is idle.
 **2 Nodes** shows individual links. C5 remains at 0.4.2.
 
-The ADV boots stopped. Press **T** on the dashboard to check the SD card,
+The ADV boots stopped and shows the existing SD mount result, paired or
+online nodes, GPS, power and any recent trip warning. Press **1** to
+close that panel. Press **T** on the dashboard to check the SD card,
 journal and node storage, or send `!CHECK` over USB. **R** repeats the test
 and starts on success. R works before GNSS lock. Position-dependent rows
 still require a fresh fix. See the [0.49 field guide](../../docs/adv-049.md).
@@ -73,9 +75,24 @@ ones. **Enter** returns home. For support, see the optional
 The last four saved trips are kept on the SD card. The ADV saves totals
 at start, about every 30 seconds when storage is available, and after
 pending node writes finish at stop. **INTERRUPTED** marks a recovered
-checkpoint. **NOT SAVED** means the final totals are available only in
-memory. See [storage and privacy](../../docs/adv-052.md#how-recovery-works)
-before ejecting or moving a card.
+checkpoint. **SAVED** requires a verified final summary and clear write
+and history flags. **PARTIALLY SAVED** and **SAVE FAILED** flag a log
+or summary failure with or without successful row writes respectively.
+If the summary is unconfirmed, copy the totals before restarting. A
+**CHECK HISTORY** warning can relate to an older archive entry.
+[USB reports](../../docs/adv-052.md#copy-totals-over-usb) keep their original
+field names. The ADV reopens each closed local CSV to check its size
+against the bytes written. This cannot guarantee the card will survive
+a later failure.
+
+In **6 Settings**, toggle **TRIP BEEP** with **Enter**. It defaults off
+and replaces the immediate disconnect sound. It uses `/trip_beep.txt`
+and is included in configuration backups. A backup without this field
+preserves the current setting. With sound enabled, storage faults may
+chirp immediately. Low battery requires 10 seconds at or below 15%.
+A drop in the online count must last 10 seconds after an 8-second stable
+count. Each warning sounds at most once per trip. MeshCore and Axon
+sounds use their existing controls.
 
 On **4 Files**, use **;** or **,** for the previous item and **.** or
 **/** for the next. **U** uploads and **D** deletes after Enter confirms.

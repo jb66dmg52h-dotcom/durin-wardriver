@@ -13,16 +13,21 @@ Build @BUILD@
 2   CHECK A TRIP
 
     With power off, fit a spare SD card with at least 16 MiB free.
-    Confirm @ADV@ starts stopped. Press T and look for READY.
+    Confirm @ADV@ starts stopped. Check SD, nodes, GPS and battery.
+    If the last trip needs review, press 8 first. Press 1 for Home.
+    Press T and look for STORAGE READY. Recording stays stopped.
     On a controlled setup, press R and look for RECORDING.
     AP ROWS includes NODE AP ROWS. GPS FIX means a current position.
     GPS ROWS shows the share of this trip's CSV rows with a position.
     If you see WRITE ALERT, stop and check the card.
 
     Press S to stop. Trip Stats opens automatically. Keep power on
-    until FINISHING clears, then check the final totals. Press 8 to
-    return here later. If you see a storage warning, keep the card
-    and note the message.
+    until FINISHING clears. Expect SAVED on a clean stop. Press 8
+    to return later. For PARTIALLY SAVED, SAVE FAILED, CHECK HISTORY
+    or INTERRUPTED, keep the card and note the exact message. Copy
+    the totals before restarting if the summary is unconfirmed.
+
+    Optional sound is under 6 Settings, TRIP BEEP. Default is OFF.
 
 3   REVIEW WDG
 
@@ -35,7 +40,7 @@ Build @BUILD@
 That completes the basic check. Use REPORT.txt for feedback. Leave out
 raw logs, names, addresses, coordinates, credentials and WDG job IDs.
 
-Quick guide   @BASE@/docs/adv-100.md
+Quick guide   @BASE@/docs/adv-110.md
 WDG history   @BASE@/docs/adv-051.md
 
 OPTIONAL SUPPORT

@@ -1,5 +1,6 @@
 #include "trip_archive.h"
 #include "trip_session.h"
+#include "drive_panel.h"
 #include <cassert>
 #include <map>
 #include <string>
@@ -151,10 +152,57 @@ void historyAndErrors() {
     trips.begin(other, {});
     other.fail = true;
     trips.service(other, {30000, 0, 0, 0}, false);
-    assert(trips.historyError() && !trips.due(60000));
+    assert(trips.historyError() && trips.summaryWriteFailed() && !trips.due(60000));
     trips.stop({});
     trips.service(other, {}, false);
     assert(trips.report({}).state == State::Unsaved);
+}
+
+void closedFiles() {
+    Card card;
+    assert(!closedLogMatches(card, nullptr, 5));
+    assert(!closedLogMatches(card, "", 5));
+    assert(!closedLogMatches(card, "test", 5));
+    card.data["test"] = "12345";
+    assert(closedLogMatches(card, "test", 5));
+    assert(!closedLogMatches(card, "test", 0));
+    assert(!closedLogMatches(card, "test", 4));
+    assert(!closedLogMatches(card, "test", 6));
+    assert(card.writes == 0 && card.data["test"] == "12345");
+}
+
+void saveLabels() {
+    // Exercise real archive reloads. A failed late write must remain visible
+    // even when the last SD operation (the final summary) was successful.
+    for (bool rows : {false, true}) {
+        for (bool dataError : {false, true}) {
+            for (bool summaryError : {false, true}) {
+                Card card;
+                Trips trip;
+                trip.mount(card);
+                trip.begin(card, {});
+                trip.stop({});
+                trip.service(card, {}, true);
+                assert(!strcmp(drivePanel::result(trip.report({})).title, "FINISHING"));
+                if (dataError) trip.writeFailed();
+                if (rows) trip.row(Row::Node, true);
+                card.fail = summaryError;
+                trip.service(card, {}, false);
+                const char *label = !dataError && !summaryError ? "SAVED" :
+                                    rows ? "PARTIALLY SAVED" : "SAVE FAILED";
+                assert(!strcmp(drivePanel::result(trip.report({})).title, label));
+                trip.mount(card);
+                const auto report = trip.report({});
+                assert(!strcmp(drivePanel::result(report).title,
+                               summaryError ? "INTERRUPTED" : label));
+                assert(!trip.live());
+                if (!summaryError) {
+                    assert(report.values.writeError == dataError);
+                    assert(line(report).find("state=COMPLETE") != std::string::npos);
+                }
+            }
+        }
+    }
 }
 
 void reportBounds() {
@@ -173,6 +221,8 @@ void reportBounds() {
 int main() {
     checkpointAndStop();
     historyAndErrors();
+    closedFiles();
+    saveLabels();
     reportBounds();
     puts("Trip sessions PASS: rollover, late writes, recovery, navigation, storage faults, USB fields");
 }

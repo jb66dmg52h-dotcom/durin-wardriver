@@ -28,6 +28,7 @@
 #include "adv_keypad.h"
 #include "drive_check.h"
 #include "drive_panel.h"
+#include "drive_alerts.h"
 #include "trip_archive.h"
 #include "trip_session.h"
 #include "usb_report.h"
@@ -117,6 +118,7 @@ uint32_t lastLogFlushMs = 0;
 uint32_t lastDiscoLedMs = 0;
 uint32_t lastSerialHelpMs = 0;
 uint32_t lastBatterySampleMs = 0;
+uint32_t lastValidBatteryMs = 0;
 uint16_t batteryMillivolts = 0;
 uint32_t lastWifiProgressLogMs = 0;
 uint8_t discoHue = 0;
@@ -154,6 +156,7 @@ bool sdWriteBusy = false;
 bool sdWriteError = false;
 drive::Check lastCheck = drive::Check::Ready;
 bool showDriveCheck = false;
+bool bootCheck = false;
 uint32_t checkedFreeMiB;
 bool wardriveStarted = false;
 bool serialDumpLockout = false;
@@ -178,6 +181,7 @@ uint32_t totalApCount = 0;
 uint32_t interpolatedNodeRows = 0;
 uint32_t totalBtCount = 0;
 uint32_t currentLogObservationCount = 0;
+size_t expectedLogBytes = 0;
 uint32_t dedupeSignatureCount = 0;
 uint32_t logRowsSinceFlush = 0;
 uint32_t duplicateApCount = 0;
@@ -237,6 +241,7 @@ enum SettingsRow : uint8_t {
     SETTINGS_SAVER,
     SETTINGS_PICKUP_WAKE,
     SETTINGS_MESH_BEEP,
+    SETTINGS_TRIP_BEEP,
     SETTINGS_AXON_DETECT,
     SETTINGS_CONFIG,
     SETTINGS_ROW_COUNT
@@ -248,6 +253,9 @@ LedMode ledMode = LED_RAINBOW;
 uint8_t screenSaverOption = 0;
 bool pickupWakeEnabled = true;
 bool meshMessageBeeps = true;
+bool tripBeeps = false;
+driveAlerts::Policy tripAlerts;
+driveAlerts::Warning tripWarning = driveAlerts::Warning::None;
 bool axonDetectionEnabled = true;
 uint8_t settingsSelection = 0;
 bool settingsEditing = false;
@@ -922,8 +930,10 @@ void updateDiscoLed() {
     if (ledMode == LED_OFF) {
         setRgb(0, 0, 0);
     } else if (ledMode == LED_STATUS) {
-        if (sdWriteError)
+        if (sdWriteError || (wardriveStarted && tripWarning == driveAlerts::Warning::Storage))
             setRgb(48, 0, 0);
+        else if (wardriveStarted && tripWarning != driveAlerts::Warning::None)
+            setRgb(36, 14, 0);
         else if (uploadRunning)
             setRgb(0, 20, 48);
         else if (wardriveStarted)
@@ -1138,14 +1148,6 @@ void beepShortChirp() {
     }
     memset(samples, 0, sizeof(samples));
     speakerI2s.write(reinterpret_cast<uint8_t *>(samples), sizeof(samples));
-}
-
-void beepNodeDisconnect() {
-    if (!speakerReady)
-        return;
-    beepShortChirp();
-    delay(70);
-    beepShortChirp();
 }
 
 void invalidateUi() {
@@ -1501,9 +1503,10 @@ void serviceButtons() {
     }
     if (activeScreen == SCREEN_TRIP_STATS && key == '\r')
         setScreen(SCREEN_DASHBOARD);
-    else if (key >= '1' && key <= '8')
+    else if (key >= '1' && key <= '8') {
+        if (key == '1') showDriveCheck = false;
         setScreen(static_cast<UiScreen>(key - '1'));
-    else if (key == '\t')
+    } else if (key == '\t')
         nextScreen();
     else if (key == '\b' || key == 96) {
         storageActionMode = false;
@@ -1587,6 +1590,7 @@ void updateBattery() {
     uint16_t sample = static_cast<uint16_t>((adcMv / 8) * BATTERY_ADC_DIVIDER);
     if (sample < 2500 || sample > 5000)
         return;
+    lastValidBatteryMs = now;
     batteryMillivolts =
         batteryMillivolts ? static_cast<uint16_t>((batteryMillivolts * 3UL + sample) / 4) : sample;
 }
@@ -1781,12 +1785,15 @@ void drawHome(const AdvNodesStatus &nodes) {
         nodes.writerReady && nodes.inboxReady, nodes.online, nodes.configured
     };
     // Home always shows the current or newest trip, even when browsing older entries on 8.
-    const auto view = drivePanel::home(status, trips.report(tripSample(), true));
+    const auto report = trips.report(tripSample(), true);
+    const auto view = drivePanel::home(status, report);
     advText(111, 5, view.nodes, driveTone(view.nodeTone));
-    advText(5, 23, view.state, driveTone(view.stateTone));
-    advText(96, 23, !sdReady ? "NO SD" : sdWriteError ? "SD ERROR" : "SD OK",
-            sdReady && !sdWriteError ? COLOR_GREEN : COLOR_RED);
-    advText(180, 23, status.gps ? "GPS FIX" : "GPS WAIT", status.gps ? COLOR_GREEN : COLOR_ORANGE);
+    const bool large = strlen(view.state) <= 11;
+    advText(5, large ? 19 : 23, view.state, driveTone(view.stateTone), large ? 2 : 1);
+    const bool sdFault = sdWriteError || (status.recording && report.values.writeError);
+    advText(141, 23, !sdReady ? "NO SD" : sdFault ? "SD ERR" : "SD OK",
+            sdReady && !sdFault ? COLOR_GREEN : COLOR_RED);
+    advText(184, 23, status.gps ? "GPS FIX" : "GPS WAIT", status.gps ? COLOR_GREEN : COLOR_ORANGE);
 
     gfx->fillRect(4, 37, 140, 76, COLOR_PANEL);
     const size_t digits = strlen(view.value);
@@ -1798,7 +1805,13 @@ void drawHome(const AdvNodesStatus &nodes) {
     advText(154, 54, view.fromNodes, COLOR_WHITE, strlen(view.fromNodes) <= 6 ? 2 : 1);
     advText(154, 79, "GPS ROWS", COLOR_TEXT_MUTED);
     advText(154, 91, view.gps, COLOR_WHITE, 2);
-    advText(5, 121, view.hint, driveTone(view.hintTone));
+    const bool warn = status.recording && view.hintTone != drivePanel::Tone::Fault && !report.historyError;
+    if (warn && tripWarning == driveAlerts::Warning::Battery)
+        advText(5, 121, "Low battery   Connect power   S stop", COLOR_ORANGE);
+    else if (warn && tripWarning == driveAlerts::Warning::Nodes)
+        advText(5, 121, "Node offline   2 nodes   S stop", COLOR_ORANGE);
+    else
+        advText(5, 121, view.hint, driveTone(view.hintTone));
 }
 
 void drawWdg() {
@@ -1810,7 +1823,7 @@ void drawWdg() {
         gfx->fillRect(4, 91, 232, 30, COLOR_PANEL);
         advText(12, 102, wardriveStarted ? "S stop before uploading" :
                 !sdReady || sdWriteError ? "1 Home > T check storage" :
-                "U / Enter send pending files", COLOR_CYAN);
+                "U / Enter check and send files", COLOR_CYAN);
         return;
     }
     const auto view = wdg::panel(uploadStatusText.c_str(), uploadTotals, uploadRunning,
@@ -1831,22 +1844,19 @@ void drawTripStats() {
     using triplog::State;
     const auto report = trips.report(tripSample());
     const auto &s = report.values;
+    const auto result = drivePanel::result(report);
     if (report.state == State::Empty) {
-        advText(5, 30, "NO TRIPS", COLOR_CYAN, 2);
-        advText(5, 63, !sdReady ? "No SD card mounted" :
-                report.historyError ? "Check trip history on SD" : "R starts a new trip",
+        advText(5, 30, result.title, driveTone(result.tone), 2);
+        advText(5, 63, !sdReady ? "No SD card mounted" : result.detail,
                 report.historyError || !sdReady ? COLOR_ORANGE : COLOR_WHITE);
         advText(5, 118, "ENTER home", COLOR_TEXT_MUTED);
         return;
     }
     const bool live = report.state == State::Live;
     const bool finishing = report.state == State::Finishing;
-    const bool warning = report.historyError || s.writeError || report.state == State::Interrupted;
-    String title = report.state == State::Unsaved ? "NOT SAVED" : triplog::label(report.state);
-    title += String("  ") + report.slot + "/" + report.count;
-    if (report.historyError) title += "  CHECK TRIPS";
-    if (s.writeError) title += "  SD ERR";
-    advText(5, 22, title, warning ? COLOR_ORANGE : live ? COLOR_GREEN : COLOR_CYAN);
+    const bool warning = result.tone == drivePanel::Tone::Alert || result.tone == drivePanel::Tone::Fault;
+    advText(5, 20, result.title, driveTone(result.tone), 2);
+    advText(208, 24, String(report.slot) + "/" + report.count, COLOR_TEXT_MUTED);
 
     const bool btOnly = s.bt && !s.ap;
     advText(5, 38, String(btOnly ? "BT ROWS " : "AP ROWS ") + (btOnly ? s.bt : s.ap),
@@ -1859,11 +1869,13 @@ void drawTripStats() {
              (unsigned long)(s.seconds / 3600), (unsigned long)(s.seconds / 60 % 60),
              (unsigned long)(s.seconds % 60));
     advText(5, 90, String(elapsed) + "    " + String(s.meters / 1000.0, 2) + " km", COLOR_WHITE);
-    if (!live && !finishing && report.count > 1) advText(5, 105, "; older   . newer", COLOR_TEXT_MUTED);
+    const bool browse = !live && !finishing && report.count > 1;
+    advText(5, 105, result.detail, driveTone(result.tone));
     advText(5, 120, live ? "S stop   ENTER home" :
-            finishing ? "Saving rows   Keep card inserted" :
+            finishing ? "Wait before powering off" :
+            browse ? "; older  . newer  4 files  ENTER home" :
             warning ? "4 check files   ENTER home" : "5 WDG   4 files   ENTER home",
-            warning || finishing ? COLOR_ORANGE : COLOR_CYAN);
+            finishing ? COLOR_ORANGE : COLOR_CYAN);
 }
 
 void refreshUi(bool force) {
@@ -1935,21 +1947,30 @@ void refreshUi(bool force) {
         advText(5, 126, hint, COLOR_WHITE);
         advText(180, 126, "OPT close", COLOR_TEXT_MUTED);
     } else if (activeScreen == SCREEN_DASHBOARD && showDriveCheck && !wardriveStarted) {
-        bool ok = lastCheck == drive::Check::Ready;
-        advText(5, 22, drive::reason(lastCheck), ok ? COLOR_GREEN : COLOR_RED, 2);
-        bool sdOk = sdReady && !sdWriteError && checkedFreeMiB >= 16;
-        advText(5, 47, sdReady ? String("SD   ") + checkedFreeMiB + " MiB free" : String("SD   Not mounted"),
-                sdOk ? COLOR_CYAN : COLOR_ORANGE);
+        const auto view = drivePanel::check(lastCheck, bootCheck, trips.report(tripSample(), true));
+        advText(5, 21, view.title, driveTone(view.tone), 2);
+        const bool known = sdReady && lastCheck != drive::Check::Capacity &&
+                           lastCheck != drive::Check::Draining;
+        const bool sdOk = known && !sdWriteError && checkedFreeMiB >= 16;
+        advText(5, 43, !sdReady ? String("SD   No card mounted") :
+                known ? String("SD   ") + checkedFreeMiB + " MiB free" : String("SD   Capacity unknown"),
+                sdOk ? COLOR_WHITE : COLOR_ORANGE);
+        const bool solo = !nodes.configured || captureMode == CAPTURE_BT || nodeAutoState.suppressed;
         const bool writer = nodes.writerReady && nodes.inboxReady;
-        advText(5, 62, String("Node storage   ") + (writer ? "OK" : "OFF") +
-                    "    Online " + nodes.online + "/" + nodes.configured,
-                writer || !nodes.configured ? COLOR_WHITE : COLOR_ORANGE);
-        advText(5, 77, gpsHasFreshFix() ? "GPS  Ready" : "GPS  Waiting for fix",
-                gpsHasFreshFix() ? COLOR_GREEN : COLOR_ORANGE);
+        const String link = solo ? String("Nodes   Solo mode") :
+                            !nodes.enabled ? String("Nodes   ") + nodes.configured + " paired" :
+                            String("Nodes   ") + nodes.online + "/" + nodes.configured + " online";
+        const bool unavailable = !solo && !bootCheck && !writer;
+        advText(5, 58, unavailable ? link + "   Storage off" : link,
+                unavailable ? COLOR_RED :
+                !solo && nodes.enabled && nodes.online < nodes.configured ? COLOR_ORANGE : COLOR_WHITE);
+        const bool fix = gpsHasFreshFix();
+        advText(5, 73, fix ? "GPS     Fix" : "GPS     Waiting for fix", fix ? COLOR_GREEN : COLOR_ORANGE);
         uint8_t pct = ui_battery_percent(batteryMillivolts, BATTERY_EMPTY_MV, BATTERY_FULL_MV);
-        advText(5, 92, batteryMillivolts ? String("Battery  ") + pct + "%" : String("Battery  Unknown"),
-                !batteryMillivolts || pct <= 15 ? COLOR_ORANGE : COLOR_WHITE);
-        advText(5, 116, ok ? "R start    T recheck    Back close" : "T retry    Back close", COLOR_CYAN);
+        advText(5, 88, batteryMillivolts ? String("Power   ") + pct + "%" + (pct <= 15 ? "   Low battery" : "") :
+                String("Power   Unknown"), !batteryMillivolts || pct <= 15 ? COLOR_ORANGE : COLOR_WHITE);
+        advText(5, 104, view.note, driveTone(view.noteTone));
+        advText(5, 120, view.keys, COLOR_CYAN);
     } else if (activeScreen == SCREEN_DASHBOARD) {
         drawHome(nodes);
     } else if (activeScreen == SCREEN_NODES) {
@@ -2008,9 +2029,10 @@ void refreshUi(bool force) {
         drawWdg();
     } else if (activeScreen == SCREEN_SETTINGS) {
         const char *labels[] = {"WIFI",        "PASSWORD",  "THEME",       "LED",   "SAVER",
-                                "PICKUP WAKE", "MESH BEEP", "AXON DETECT", "CONFIG"};
+                                "PICKUP WAKE", "MESH BEEP", "TRIP BEEP", "AXON DETECT", "CONFIG"};
+        static_assert(sizeof(labels) / sizeof(labels[0]) == SETTINGS_ROW_COUNT, "Missing setting label");
         for (uint8_t i = 0; i < SETTINGS_ROW_COUNT; ++i) {
-            int y = 18 + i * 10;
+            int y = 18 + i * 9;
             if (i == settingsSelection)
                 gfx->fillRect(2, y, 236, 9, COLOR_BLUE);
             advText(5, y + 1, labels[i], i == settingsSelection ? COLOR_WHITE : COLOR_TEXT_MUTED);
@@ -2040,11 +2062,15 @@ void refreshUi(bool force) {
                 value = pickupWakeEnabled ? "ON" : "OFF";
             else if (i == SETTINGS_MESH_BEEP)
                 value = meshMessageBeeps ? "ON" : "OFF";
+            else if (i == SETTINGS_TRIP_BEEP)
+                value = tripBeeps ? "ON" : "OFF";
             else if (i == SETTINGS_AXON_DETECT)
                 value = axonDetectionEnabled ? "ON" : "OFF";
             else
                 value = "SAVE / SHIFT LOAD";
-            advText(72, y + 1, value.substring(0, 27),
+            // Keep the cursor visible when editing a long Wi-Fi name.
+            const bool tail = settingsEditing && i == settingsSelection && value.length() > 27;
+            advText(72, y + 1, tail ? value.substring(value.length() - 27) : value.substring(0, 27),
                     i == settingsSelection ? COLOR_CYAN : COLOR_WHITE);
         }
         advText(5, 112, settingsNotice.substring(0, 38), COLOR_ORANGE);
@@ -2188,14 +2214,17 @@ bool openLogFile() {
             currentLogObservationCount = 0;
             resetCaptureDedupe();
             sdWriteBusy = true;
-            bool ok =
-                logFile.println("WigleWifi-1.6,appRelease=ADVWardriver,model=M5Stack Cardputer "
-                                "ADV,release=0.1,device=ADVWardriver,display=ST7789,board=ESP32-S3,"
-                                "brand=M5Stack,star=Sol,body=3,subBody=0") > 0;
-            ok = logFile.println(
-                     "MAC,SSID,AuthMode,FirstSeen,Channel,Frequency,RSSI,CurrentLatitude,"
-                     "CurrentLongitude,AltitudeMeters,AccuracyMeters,RCOIs,MfgrId,Type") > 0 &&
-                 ok;
+            static constexpr char meta[] =
+                "WigleWifi-1.6,appRelease=ADVWardriver,model=M5Stack Cardputer "
+                "ADV,release=0.1,device=ADVWardriver,display=ST7789,board=ESP32-S3,"
+                "brand=M5Stack,star=Sol,body=3,subBody=0\r\n";
+            static constexpr char columns[] =
+                "MAC,SSID,AuthMode,FirstSeen,Channel,Frequency,RSSI,CurrentLatitude,"
+                "CurrentLongitude,AltitudeMeters,AccuracyMeters,RCOIs,MfgrId,Type\r\n";
+            // Count the exact header bytes, including the two CRLF pairs.
+            expectedLogBytes = (sizeof(meta) - 1) + (sizeof(columns) - 1);
+            const bool ok = logFile.print(meta) == sizeof(meta) - 1 &&
+                            logFile.print(columns) == sizeof(columns) - 1;
             logFile.flush();
             sdWriteBusy = false;
             sdWriteError = !ok;
@@ -2349,6 +2378,8 @@ void initStorage() {
         }
         SdCapacity capacity;
         bool capacityOk = readSdCapacity(capacity);
+        lastCheck = drive::space(capacity.total, capacity.used);
+        checkedFreeMiB = capacityOk ? (capacity.total - capacity.used) / 1048576 : 0;
         trips.mount(SD);
         Serial.printf("SD init ok hz=%lu card_type=%u card_size=%llu total=%llu\n",
                       static_cast<unsigned long>(sdInitFrequencyHz), SD.cardType(),
@@ -2933,16 +2964,28 @@ void serviceNodeAutoDetect() {
     }
 }
 
-void serviceNodeDisconnectAlert() {
-    static uint8_t previousOnline = 0;
-    auto nodes = advNodesStatus();
-    bool alert =
-        ui_node_disconnect_alert(wardriveStarted, nodes.enabled, previousOnline, nodes.online);
-    previousOnline = nodes.enabled ? nodes.online : 0;
-    if (!alert)
+void serviceTripAlerts(bool finalCheck = false) {
+    const bool live = wardriveStarted && trips.live();
+    if (!live && !finalCheck && !trips.finishing()) {
+        tripWarning = driveAlerts::Warning::None;
         return;
-    Serial.println("Node cluster disconnected while wardrive active");
-    beepNodeDisconnect();
+    }
+    // Screen sleep suppresses redraws, not battery sampling or warnings.
+    if (live) updateBattery();
+    const uint32_t now = millis();
+    const auto nodes = advNodesStatus();
+    const auto report = trips.report(tripSample(), true);
+    const bool storageError = !sdReady || sdWriteError || report.values.writeError ||
+                              trips.summaryWriteFailed();
+    const bool known = live && batteryMillivolts && now - lastValidBatteryMs <= 2 * BATTERY_SAMPLE_MS;
+    const auto status = tripAlerts.update(now, {
+        true, storageError,
+        live && captureMode == CAPTURE_AP && nodes.enabled && !nodeAutoState.probing && !uploadMode,
+        nodes.online, known, ui_battery_percent(batteryMillivolts, BATTERY_EMPTY_MV, BATTERY_FULL_MV),
+        tripBeeps
+    });
+    tripWarning = status.warning;
+    if (status.chirp) beepShortChirp();
 }
 
 void startScan() {
@@ -3105,6 +3148,7 @@ drive::Check checkDrive(bool preview) {
             pageMenuOpen = false;
             setScreen(SCREEN_DASHBOARD);
             lastCheck = result;
+            bootCheck = false;
             showDriveCheck = true;
             refreshUi(true);
         }
@@ -3127,6 +3171,8 @@ void startWardrive() {
     trip = TripTrack{};
     trip.startedMs = millis();
     trip.startAp = totalApCount;
+    tripAlerts.reset();
+    tripWarning = driveAlerts::Warning::None;
     trips.begin(SD, tripSample());
     wardriveStarted = true;
     captureChannelPlanIndex = 0;
@@ -3141,7 +3187,9 @@ void serviceTrip() {
     if (advNodeWritesPending()) advNodesDrainWrites();
     bool busy = sdWriteBusy || advNodeWritesPending();
     if (!busy && trips.live()) flushLogIfDue(true);
+    const bool finalCheck = trips.finishing() && !busy;
     trips.service(SD, tripSample(), busy);
+    if (finalCheck) serviceTripAlerts(true);
 }
 
 // Called after closing the log on every path which stops recording, including
@@ -3411,6 +3459,7 @@ bool writeObservation(const char *ssid, size_t ssidLength, const uint8_t *bssid,
 
     ++observationCount;
     ++currentLogObservationCount;
+    expectedLogBytes += written;
     trips.row(nodeFix ? triplog::Row::Node : triplog::Row::Wifi, fix.valid);
     ++logRowsSinceFlush;
     cachedLogStatsValid = false;
@@ -3557,6 +3606,7 @@ bool writeBleObservation(BLEAdvertisedDevice &device, const String &mac) {
 
     ++observationCount;
     ++currentLogObservationCount;
+    expectedLogBytes += written;
     trips.row(triplog::Row::Bluetooth, hasFix);
     ++logRowsSinceFlush;
     cachedLogStatsValid = false;
@@ -3937,6 +3987,7 @@ void loadUiSettings() {
     pickupWakeEnabled = !value.length() || value.toInt() != 0;
     value = readSdTextFile(MESH_BEEP_PATH);
     meshMessageBeeps = !value.length() || value.toInt() != 0;
+    tripBeeps = readSdTextFile(TRIP_BEEP_PATH) == "1";
     value = readSdTextFile(AXON_DETECT_PATH);
     axonDetectionEnabled = !value.length() || value.toInt() != 0;
     applyTheme();
@@ -3989,6 +4040,7 @@ bool saveConfigBackup() {
     body += "saver=" + String(screenSaverOption) + "\n";
     body += "pickup_wake=" + String(pickupWakeEnabled ? 1 : 0) + "\n";
     body += "mesh_beep=" + String(meshMessageBeeps ? 1 : 0) + "\n";
+    body += "trip_beep=" + String(tripBeeps ? 1 : 0) + "\n";
     body += "axon_detect=" + String(axonDetectionEnabled ? 1 : 0) + "\n";
     String temporaryPath = String(CONFIG_BACKUP_PATH) + ".TMP";
     SD.remove(temporaryPath);
@@ -4022,6 +4074,7 @@ bool restoreConfigBackup() {
         return false;
     String header = trimFileText(file.readStringUntil('\n'));
     String ssid;
+    int tripBeep = tripBeeps ? 1 : 0; // Older backups preserve the current preference.
     int theme = -1, led = -1, saver = -1, pickupWake = 1, meshBeep = 1, axonDetect = 1;
     while (file.available()) {
         String line = file.readStringUntil('\n');
@@ -4043,7 +4096,10 @@ bool restoreConfigBackup() {
             pickupWake = value.toInt();
         else if (key == "mesh_beep")
             meshBeep = value.toInt();
-        else if (key == "axon_detect")
+        else if (key == "trip_beep") {
+            if (value != "0" && value != "1") return false;
+            tripBeep = value.toInt();
+        } else if (key == "axon_detect")
             axonDetect = value.toInt();
     }
     file.close();
@@ -4057,6 +4113,7 @@ bool restoreConfigBackup() {
               provisionSdCredential("saver", SCREEN_SAVER_PATH, String(saver), 1) &&
               provisionSdCredential("pickup_wake", PICKUP_WAKE_PATH, String(pickupWake), 1) &&
               provisionSdCredential("mesh_beep", MESH_BEEP_PATH, String(meshBeep), 1) &&
+              provisionSdCredential("trip_beep", TRIP_BEEP_PATH, String(tripBeep), 1) &&
               provisionSdCredential("axon_detect", AXON_DETECT_PATH, String(axonDetect), 1);
     if (ok)
         loadUiSettings();
@@ -4158,6 +4215,11 @@ bool handleSettingsKey(char key) {
         path = MESH_BEEP_PATH;
         field = "mesh_beep";
         value = meshMessageBeeps;
+    } else if (settingsSelection == SETTINGS_TRIP_BEEP) {
+        tripBeeps = !tripBeeps;
+        path = TRIP_BEEP_PATH;
+        field = "trip_beep";
+        value = tripBeeps;
     } else {
         axonDetectionEnabled = !axonDetectionEnabled;
         path = AXON_DETECT_PATH;
@@ -4394,7 +4456,9 @@ void finalizeActiveLogFile() {
     logRowsSinceFlush = 0;
     resetCaptureDedupe();
 
-    if (!sdReady || previousPath.length() == 0 || !SD.exists(previousPath)) {
+    // A successful buffered print can still leave a short file after close.
+    if (!sdReady || !triplog::closedLogMatches(SD, previousPath.c_str(), expectedLogBytes)) {
+        sdWriteError = true;
         trips.writeFailed();
         invalidateStorageList();
         return;
@@ -6659,8 +6723,10 @@ void setup() {
         static_cast<unsigned long>(BLE_SCAN_DURATION_SECONDS),
         static_cast<unsigned long>(LOG_ROLLOVER_COUNT),
         static_cast<unsigned long>(LOG_FLUSH_INTERVAL_MS), LOG_FLUSH_ROW_BATCH);
-    drawBootScreen("READY");
-    delay(1800);
+    // Use the mount and capacity check already performed by initStorage().
+    // Leave the full storage test and recovery to T or R.
+    if (!sdReady) lastCheck = drive::Check::NoCard;
+    showDriveCheck = bootCheck = true;
     refreshUi(true);
 }
 
@@ -6680,7 +6746,7 @@ void loop() {
     if (!trips.finishing())
         advNodesService(wardriveStarted && captureMode == CAPTURE_AP && !uploadMode && sdReady);
     finishNodeMaintenance();
-    serviceNodeDisconnectAlert();
+    serviceTripAlerts();
     serviceUploadRequest();
     if (!uploadRunning && !uploadMode) {
         serviceStorageFileIndex();

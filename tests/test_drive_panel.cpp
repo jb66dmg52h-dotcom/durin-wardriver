@@ -50,8 +50,52 @@ int main() {
     s.sd = false;
     assert(strstr(home(s, r).hint, "card"));
 
+    // A finalized summary does not imply the data was saved without errors.
+    for (bool damaged : {false, true}) {
+        for (bool failed : {false, true}) {
+            for (uint32_t n : {0u, 1u, UINT32_MAX}) {
+                for (auto state : {State::Empty, State::Live, State::Finishing,
+                                   State::Complete, State::Interrupted, State::Unsaved}) {
+                    triplog::Report report{};
+                    report.state = state;
+                    report.historyError = damaged;
+                    report.values.writeError = failed;
+                    report.values.rows = n;
+                    const auto v = result(report);
+                    assert(strlen(v.title) <= 15 && strlen(v.detail) <= 38);
+                    const bool saved = state == State::Complete && !failed && !damaged;
+                    assert((!strcmp(v.title, "SAVED")) == saved);
+                    if (state == State::Finishing) assert(!strcmp(v.title, "FINISHING"));
+                    if (state == State::Interrupted) assert(!strcmp(v.title, "INTERRUPTED"));
+                    if (state == State::Unsaved || (state == State::Complete && failed)) {
+                        assert(!strcmp(v.title, n ? "PARTIALLY SAVED" : "SAVE FAILED"));
+                        assert(v.tone == (n ? Tone::Alert : Tone::Fault));
+                    }
+                    if (state == State::Complete || state == State::Unsaved ||
+                        state == State::Finishing || state == State::Interrupted) {
+                        Status stopped{false, false, true, false, false, false, false, false, true, 0, 0};
+                        assert(!strcmp(home(stopped, report).state, v.title));
+                    }
+                    for (auto code : {drive::Check::Ready, drive::Check::Busy, drive::Check::Draining,
+                                      drive::Check::NoCard, drive::Check::Capacity, drive::Check::LowSpace,
+                                      drive::Check::Verify, drive::Check::Journal, drive::Check::Writer}) {
+                        for (bool boot : {false, true}) {
+                            const auto c = check(code, boot, report);
+                            assert(strlen(c.title) <= 19 && strlen(c.note) <= 38 && strlen(c.keys) <= 38);
+                            if (boot) assert(!strstr(c.title, "READY"));
+                            if (state == State::Finishing) assert(!strcmp(c.title, "FINISHING"));
+                            if (state == State::Interrupted || state == State::Unsaved ||
+                                (state == State::Complete && failed)) {
+                                assert(!strcmp(c.note, v.title) && strstr(c.keys, "8 review"));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
     unsigned cases = 0;
-    for (unsigned mask = 0; mask < 512; ++mask) {
+    for (unsigned mask = 0; mask < 1024; ++mask) {
         for (auto state : {State::Empty, State::Live, State::Finishing, State::Complete, State::Interrupted, State::Unsaved}) {
             for (unsigned digits = 1; digits <= 10; ++digits) {
                 uint32_t n = 1;
@@ -64,12 +108,14 @@ int main() {
                 report.state = state;
                 report.historyError = bool(mask&256);
                 auto &t = report.values;
+                t.writeError = bool(mask&512);
                 t.nodes = t.gpsRows = t.rows = n;
                 if (st.bluetooth) { t.bt = n; t.nodes = 0; }
                 else t.ap = n;
                 auto v = home(st, report);
                 assert(strlen(v.nodes) * 6 <= 98 && strlen(v.hint) <= 38);
-                assert(strlen(v.label) * 6 <= 140 && strlen(v.state) * 6 <= 90);
+                assert(strlen(v.label) * 6 <= 140);
+                assert(strlen(v.state) * (strlen(v.state) <= 11 ? 12 : 6) <= 136);
                 assert(strlen(v.value) == digits && digits * 6 * countSize(digits) <= 140);
                 assert(!strcmp(v.gps, "100%") && strlen(v.fromNodes) <= 10);
                 ++cases;

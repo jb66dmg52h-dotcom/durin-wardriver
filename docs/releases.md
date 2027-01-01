@@ -1,4 +1,9 @@
-# Install Durin 1.0
+# Install Durin
+
+**Testing ADV 1.1 from PR #5?** Use the [hardware handoff](#hardware-handoff)
+and [1.1 quick guide](adv-110.md). The public downloads below are version 1.0.
+
+## Published 1.0 packages
 
 Open [Durin v1.0 downloads on n30nex’s fork](https://github.com/n30nex/durin-wardriver/releases/tag/v1.0).
 For an assembled cluster with paired C5s, download the **Cardputer ADV**

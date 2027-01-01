@@ -1,6 +1,6 @@
 # Project handoff for local work
 
-Start with the [ADV 1.0 quick guide](docs/adv-100.md) and
+Start with the [ADV 1.1 quick guide](docs/adv-110.md) and
 [installation instructions](docs/releases.md). Existing C5 0.4.2 nodes
 need no update. For physical tests, use the [hardware handoff](docs/releases.md#hardware-handoff).
 Keep credentials and raw logs private.

@@ -77,6 +77,19 @@ function frames(model) {
     return hits[0][3];
 }
 const model = buildComparison(...pair);
+// The viewer release labels the export. The captured ADV version stays on
+// each input and still controls whether hardware counters are comparable.
+const config = file("firmware/adv-wardriver/src/config.h");
+const currentVersion = config.match(/^#define DURIN_ADV_VERSION "([^"]+)"/m)[1];
+const current = after.replace("adv=0.54", "adv=" + currentVersion);
+const previous = before.replace("adv=0.54", "adv=1.0");
+const mixed = readPair(previous, current);
+assert(mixed[0].lines.some(line => line.includes("adv=1.0 ")));
+assert(mixed[1].lines.some(line => line.includes("adv=" + currentVersion + " ")));
+assert.equal(frames(buildComparison(...mixed, true)), "—");
+assert(serialize(buildComparison(...mixed)).startsWith("Durin " + currentVersion + " · "));
+assert.equal(frames(buildComparison(...readPair(
+    before.replace("adv=0.54", "adv=" + currentVersion), current))), "+1");
 assert.equal(model.canConfirm, false);
 assert.equal(frames(model), "+1"); // Sequence 9 to 10 requires numeric ordering.
 const canonical = pair.map(r => r.lines.join("\n"));

@@ -1,5 +1,6 @@
 #pragma once
 #include "trip_summary.h"
+#include "drive_check.h"
 #include <stdio.h>
 
 // Presentation only. The dashboard and the trip page use the same saved-row
@@ -13,6 +14,86 @@ struct Status {
 };
 
 enum class Tone { Normal, Good, Alert, Fault };
+
+// "Complete" on the SD card means the summary was finalized. It is
+// independent of the row-write flag. Keep the archive and USB formats intact.
+struct Result {
+    const char *title;
+    Tone tone;
+    const char *detail;
+};
+
+inline Result result(const triplog::Report &r) {
+    using triplog::State;
+    switch (r.state) {
+    case State::Live:
+        if (r.values.writeError) return {"WRITE ALERT", Tone::Fault, "SD write error   S stop"};
+        if (r.historyError) return {"RECORDING", Tone::Alert, "Check trip history   S stop"};
+        return {"RECORDING", Tone::Good, "Trip in progress"};
+    case State::Finishing:
+        return {"FINISHING", Tone::Alert, "Saving rows   Keep card inserted"};
+    case State::Interrupted:
+        return {"INTERRUPTED", Tone::Alert,
+                r.values.writeError ? "Checkpoint only   SD write error" :
+                                      "Checkpoint only   Totals may be low"};
+    case State::Complete:
+    case State::Unsaved:
+        if (r.state == State::Unsaved || r.values.writeError) {
+            const char *detail = r.state == State::Unsaved
+                ? (r.values.writeError ? "SD error   Copy totals before restart" :
+                                         "Summary unconfirmed   Copy totals now")
+                : "SD write error   Check files";
+            return r.values.rows ? Result{"PARTIALLY SAVED", Tone::Alert, detail}
+                                 : Result{"SAVE FAILED", Tone::Fault, detail};
+        }
+        // Damage elsewhere in the archive is not evidence that this
+        // particular trip lost rows. Avoid an unconditional all-clear.
+        if (r.historyError) return {"CHECK HISTORY", Tone::Alert, "Check trip history and SD card"};
+        return {"SAVED", Tone::Good, r.values.rows ? "Trip saved" : "Summary saved   No rows"};
+    case State::Empty:
+        if (r.historyError) return {"CHECK HISTORY", Tone::Alert, "Check trip history on SD"};
+        return {"NO TRIPS", Tone::Normal, "R starts a new trip"};
+    }
+    return {"CHECK HISTORY", Tone::Alert, "Check SD card"};
+}
+
+struct CheckView {
+    const char *title;
+    Tone tone;
+    const char *note;
+    Tone noteTone;
+    const char *keys;
+};
+
+// Boot displays the existing mount result only. T and R run the full check.
+// GPS, power and node readiness remain advisory. Never turn them into
+// automatic start signals.
+inline CheckView check(drive::Check checked, bool boot, const triplog::Report &last) {
+    const bool ok = checked == drive::Check::Ready;
+    CheckView v{ok ? (boot ? "STOPPED" : "STORAGE READY") : drive::reason(checked),
+                ok ? (boot ? Tone::Normal : Tone::Good) : Tone::Fault,
+                boot ? "T tests storage   R checks and starts" : "Stopped   R starts a new trip",
+                Tone::Normal, ok ? "R start   T check   1 home" : "T retry   1 home"};
+    if (last.state == triplog::State::Finishing) {
+        v.title = "FINISHING";
+        v.tone = v.noteTone = Tone::Alert;
+        v.note = "Keep power on and card inserted";
+        v.keys = "8 trip   1 home";
+    } else {
+        auto outcome = result(last);
+        if (outcome.tone == Tone::Alert || outcome.tone == Tone::Fault) {
+            v.note = outcome.title;
+            v.noteTone = outcome.tone;
+            v.keys = "8 review trip   T check   1 home";
+        } else if (!ok) {
+            v.note = checked == drive::Check::Draining ? "Keep power on and card inserted" :
+                     checked == drive::Check::Writer ? "Check node storage" :
+                     "Check SD card before starting";
+            v.noteTone = Tone::Alert;
+        }
+    }
+    return v;
+}
 
 struct View {
     char nodes[15]{};
@@ -66,21 +147,30 @@ inline View home(const Status &s, const triplog::Report &r) {
     } else if (s.bluetooth) {
         v.hint = "BT mode   R start   T check   5 WDG";
     }
-    if (!s.sd || s.sdError || (current && t.writeError)) {
+    const auto outcome = result(r);
+    if (!live && r.state == State::Complete) {
+        v.state = outcome.title;
+        v.stateTone = outcome.tone;
+    }
+    if (!live && (r.state == State::Finishing || r.state == State::Interrupted ||
+                  r.state == State::Unsaved || (r.state == State::Complete && t.writeError))) {
+        v.state = outcome.title;
+        v.stateTone = v.hintTone = outcome.tone;
+        v.hint = r.state == State::Finishing ? outcome.detail :
+                 !s.sd ? "Keep card   8 check trip" :
+                 r.state == State::Unsaved ? "8 copy totals before restart" :
+                 r.historyError ? "8 check trip history   T check SD" :
+                 r.state == State::Interrupted ? "8 interrupted trip   T check SD" :
+                 "8 review trip   4 check files";
+    } else if (!s.sd || s.sdError || (live && t.writeError)) {
         v.state = live ? "WRITE ALERT" : "CHECK SD";
         v.stateTone = v.hintTone = Tone::Fault;
         v.hint = live ? "S stop   Check SD before restarting" :
                         "Check card   T retry   4 files";
-    } else if (r.state == State::Finishing) {
-        v.state = "FINISHING";
+    } else if (r.historyError) {
+        v.state = outcome.title;
         v.stateTone = v.hintTone = Tone::Alert;
-        v.hint = "Saving rows   Keep card inserted";
-    } else if (r.historyError || r.state == State::Unsaved) {
         v.hint = live ? "S stop   Trip history error" : "8 check trip history   T check SD";
-        v.hintTone = Tone::Alert;
-    } else if (!live && (t.writeError || r.state == State::Interrupted)) {
-        v.hint = t.writeError ? "8 write error   T check SD" : "8 interrupted trip   T check SD";
-        v.hintTone = Tone::Alert;
     } else if (s.paired && !s.bluetooth && !s.suppressed && !s.nodeStorage) {
         v.hint = live ? "S stop   Node storage unavailable" : "T check SD   2 nodes";
         v.hintTone = Tone::Fault;

@@ -1,6 +1,10 @@
 # Keyboard dashboard
 
-## Cardputer ADV 1.0
+## Cardputer ADV 1.1
+
+The startup panel shows the mounted card, GPS, battery, nodes and any
+previous trip warning. **T** runs the full storage check. **STORAGE READY**
+leaves the ADV stopped. **1** closes the panel.
 
 | Keys | What they do |
 | --- | --- |
@@ -9,11 +13,11 @@
 | **2** / **3** | Nodes or GPS details. |
 | **4** | Files. Select a file and press **H** for history. Press **E** to eject when stopped. |
 | **5** | WDG results. **U** or **Enter** starts an upload. **S** cancels one in progress. |
-| **6** / **7** | Settings or MeshCore. |
+| **6** / **7** | Settings or MeshCore. In Settings, **Enter** toggles **TRIP BEEP**. |
 | **8** | Trip Stats. **;** and **.** browse saved trips. **Enter** returns home. |
 | **Tab** / **Opt** | Next page or page menu. Check the highlighted action before pressing Enter. |
 
-See the [quick guide](adv-100.md), [ADV manual](../firmware/adv-wardriver/README.md),
+See the [quick guide](adv-110.md), [ADV manual](../firmware/adv-wardriver/README.md),
 [node controls](adv-050.md) and [file history](adv-051.md). The first
 keypress wakes a sleeping display.
 

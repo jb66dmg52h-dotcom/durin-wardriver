@@ -14,6 +14,18 @@ struct Sample {
 
 constexpr uint64_t checkpointMs = 30000;
 
+// Reopen only after close so the stored size is independent of the write buffer.
+// Do not change, rename or delete a file if its final size cannot be confirmed.
+template <class Card>
+bool closedLogMatches(Card &card, const char *path, size_t expected) {
+    if (!path || !*path || !expected) return false;
+    auto file = card.open(path, "r");
+    if (!file) return false;
+    const bool ok = file.size() == expected;
+    file.close();
+    return ok;
+}
+
 // Store owns the last verified records. Keep the live trip separate: the
 // volatile tail must not change a prior summary or become a completed trip
 // when the next boot loads an interrupted checkpoint.
@@ -50,7 +62,8 @@ public:
     void clear() { *this = Session{}; }
     bool live() const { return mode == State::Live; }
     bool finishing() const { return mode == State::Finishing; }
-    bool historyError() const { return archive.damaged() || (overlay() && !writable); }
+    bool summaryWriteFailed() const { return overlay() && !writable; }
+    bool historyError() const { return archive.damaged() || summaryWriteFailed(); }
     bool interrupted() const {
         return !overlay() && archive.count() && !archive.at(0).complete;
     }

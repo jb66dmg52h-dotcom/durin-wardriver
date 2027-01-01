@@ -1,14 +1,16 @@
 # Cardputer ADV and XIAO C5 performance
 
-For everyday use, see the [1.0 quick guide](adv-100.md). The checks below
-are optional bench procedures. Physical validation of ADV 1.0 on an
+For everyday use, see the [1.1 quick guide](adv-110.md). The checks below
+are optional bench procedures. Physical validation of ADV 1.1 on an
 assembled cluster remains open.
 
-## ADV 1.0 screen checks
+## ADV 1.1 screen checks
 
 Use a spare card and a controlled bench setup. No live upload is needed.
 
-1. Boot stopped and press **T**. Confirm that **READY** leaves the ADV
+1. Check the startup panel for SD, node status, GPS and battery. Check
+   any last-trip warning with **8**. **1** returns home. Press **T**.
+   Confirm that **STORAGE READY** leaves the ADV
    stopped. Press **R** and check that the AP dashboard shows the current
    trip. **AP ROWS** includes **NODE AP ROWS**. **GPS FIX** or **GPS WAIT**
    describes the current position status. **GPS ROWS** shows the share
@@ -16,12 +18,23 @@ Use a spare card and a controlled bench setup. No live upload is needed.
 2. Press **S** and let pending writes settle. **Trip Stats** opens
    automatically. Compare the totals with the dashboard, allowing for
    node writes that finished after stop. Look for readable storage
-   warnings and fresh counters at the start of the next trip.
+   warnings and fresh counters at the start of the next trip. Expect
+   **SAVED** after a clean stop. If any write fails, preserve the card and
+   note **PARTIALLY SAVED** or **SAVE FAILED**. A damaged archive can show
+   **CHECK HISTORY**. Never remove the card during a write.
 3. Open **5 WDG** and review existing file results and any reported row
    counts. A **?** means WDG did not supply that count. File duplicates
    and duplicate rows are separate figures.
    Use **4 Files → H** for a saved receipt. Keep queued or uncertain
    files and receipts together. The counts cannot establish WDG points.
+
+4. With a spare SD card, toggle **6 Settings → TRIP BEEP** and check
+   that it persists across a normal reboot. At the bench, check that
+   boot and a planned shutdown stay quiet. After a stable connection
+   with two or more nodes, switch off one idle node while the ADV is
+   recording. A sustained drop should chirp once with sound enabled.
+   A brief drop or a muted trip should stay quiet. Restore the node and
+   confirm recovery. Leave power stable during any firmware update.
 
 ## Optional storage and diagnostic checks
 
@@ -171,9 +184,9 @@ Use the controlled bench setup, a spare SD card and stable power. No
 account, upload or intentional interruption is required.
 
 1. During the normal start and stop check, open **8 Trip Stats**. Expect
-   **LIVE** and an advancing timer. Allow at least 30 seconds with storage
-   available. Press **S** and time how long it takes to show **COMPLETE**.
-   Let **FINISHING** clear before switching off. If you see **NOT SAVED**,
+   **RECORDING** and an advancing timer. Allow at least 30 seconds with storage
+   available. Press **S** and time how long it takes to show **SAVED**.
+   Let **FINISHING** clear before switching off. On a save warning,
    copy the totals before restarting and record the failure.
 2. Compare `!TRIP` before and after a normal restart with the same card.
    Expect a stopped boot, the same final totals and no storage warnings

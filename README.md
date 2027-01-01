@@ -1,16 +1,20 @@
-# Durin Wardriver 1.0
+# Durin Wardriver 1.1
 
-**Cardputer ADV with optional ESP32-C5 nodes** · [Download 1.0](https://github.com/n30nex/durin-wardriver/releases/tag/v1.0) · [Quick guide](docs/adv-100.md) · [Installation](docs/releases.md)
+**Cardputer ADV 1.1 · C5 0.4.2** · [Quick guide](docs/adv-110.md) · [1.1 hardware handoff](docs/releases.md#hardware-handoff)
 
-**Already paired?** Install [durin-cardputer-adv.zip](https://github.com/n30nex/durin-wardriver/releases/download/v1.0/durin-cardputer-adv.zip)
-on the ADV. It includes the C5 application. Leave working C5 0.4.2 nodes
-installed. The separate C5 ZIP is for initial setup or USB recovery.
+This branch is under review in [PR #5](https://github.com/jb66dmg52h-dotcom/durin-wardriver/pull/5).
+For the published version, use [1.0 downloads](https://github.com/n30nex/durin-wardriver/releases/tag/v1.0)
+and the [1.0 guide](docs/adv-100.md). Paired C5s on 0.4.2 can stay installed.
+
+The ADV starts stopped. Check the card, nodes, GPS and battery on the
+opening screen. If it flags the last trip, press **8** before starting another.
 
 | Key | Action |
 | --- | --- |
 | **1** Home | See current trip totals, node status, storage and GPS. **T** checks storage while stopped. |
 | **R** / **S** | Start a new trip or stop and see the final totals. Wait for **FINISHING** to clear. |
 | **2** Nodes | Check which paired boards are online. |
+| **6** Settings | Toggle **TRIP BEEP** for optional warnings. Sound starts off. |
 | **5** WDG | Review upload results. **U** or **Enter** sends pending files. |
 | **4** Files | Select a log and press **H** for its local receipt. **E** ejects the card. |
 
@@ -18,10 +22,10 @@ AP totals include node rows. GPS coverage is the share of CSV rows
 with a position. The WDG screen separates file results from row counts
 the service returned. Only WDG can confirm your score.
 
-This release is published on [n30nex’s fork](https://github.com/n30nex/durin-wardriver/releases/tag/v1.0).
-[Upstream PR #5](https://github.com/jb66dmg52h-dotcom/durin-wardriver/pull/5)
-tracks the changes for review. Board testing and live WDG verification
-remain open. Use the controls while parked.
+**SAVED** requires a verified summary and no reported storage errors.
+For **PARTIALLY SAVED**, **SAVE FAILED** or **INTERRUPTED**, keep the card
+and [review the totals](docs/adv-110.md#what-was-saved). Board testing and
+live WDG verification remain open. Use the controls while parked.
 
 ### Setup and support
 

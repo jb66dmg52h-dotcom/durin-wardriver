@@ -4,9 +4,12 @@ ADV @ADV@    C5 @C5@    Commit @COMMIT@
 Board, SD card and number of paired nodes
 Mark each PASS / FAIL / SKIPPED.
 
-[       ] ADV starts stopped and T shows READY
+[       ] Boot shows SD, nodes, GPS and battery while stopped
+[       ] T shows STORAGE READY and stays stopped
 [       ] R starts a trip and the AP dashboard is readable
-[       ] S stops recording and 8 Trip Stats shows the final totals
+[       ] S opens Trip Stats and a clean stop shows SAVED
+[       ] 8 shows the same totals after a normal restart
+[       ] Optional TRIP BEEP setting survives a restart
 [       ] 5 WDG shows the current file status without starting an upload
 
 If anything went wrong

@@ -5,7 +5,7 @@
 constexpr const char *PROJECT_NAME = "DURIN";
 constexpr const char *PROJECT_TAGLINE = "WiFi / BLE / MESH / GNSS";
 // Bump for every ADV firmware revision; the splash screen displays this value.
-#define DURIN_ADV_VERSION "1.0"
+#define DURIN_ADV_VERSION "1.1"
 constexpr const char *FIRMWARE_VERSION = DURIN_ADV_VERSION;
 constexpr const char *ADV_LABEL = "DURIN ADV " DURIN_ADV_VERSION;
 
@@ -123,6 +123,7 @@ constexpr const char *LED_MODE_PATH = "/adv_led.txt";
 constexpr const char *SCREEN_SAVER_PATH = "/adv_saver.txt";
 constexpr const char *PICKUP_WAKE_PATH = "/pickup_wake.txt";
 constexpr const char *MESH_BEEP_PATH = "/mesh_beep.txt";
+constexpr const char *TRIP_BEEP_PATH = "/trip_beep.txt";
 constexpr const char *AXON_DETECT_PATH = "/axon_detect.txt";
 constexpr const char *CONFIG_BACKUP_PATH = "/ADV_CFG.TXT";
 constexpr bool ALLOW_SD_LINK_CONFIG = true;
