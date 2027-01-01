@@ -1191,20 +1191,29 @@ void setScreen(UiScreen screen) {
 void nextScreen() {
     setScreen(static_cast<UiScreen>((activeScreen + 1) % UI_PAGE_COUNT));
 }
+void closeTripMeshLog() {
+    if (!meshRadioCloseLog()) trips.writeFailed();
+}
+
 void ejectStorage() {
-    if (advNodeWritesPending()) {
+    if (advNodeWritesPending() || trips.finishing()) {
         setStorageNotice("FINISHING WRITES / RETRY");
         return;
     }
     stopWardrive(true);
     finalizeActiveLogFile();
-    meshRadioCloseLog();
+    closeTripMeshLog();
+    if (trips.finishing() || advNodeWritesPending()) {
+        setStorageNotice("FINISHING WRITES / RETRY");
+        return;
+    }
     storageIndexDir.close();
     storageIndexRunning = storageIndexStartPending = false;
     SD.end();
     sdReady = false;
-    trips.clear();
-    setStorageNotice("SAFE TO REMOVE SD");
+    trips.ejected();
+    setStorageNotice(trips.summaryWriteFailed() ? "SAFE TO REMOVE SD / 8 COPY TOTALS" :
+                                                 "SAFE TO REMOVE SD");
     Serial.println("SD flushed, closed, unmounted");
 }
 
@@ -1785,9 +1794,7 @@ void drawHome(const AdvNodesStatus &nodes) {
     advText(111, 5, view.nodes, driveTone(view.nodeTone));
     const bool large = strlen(view.state) <= 11;
     advText(5, large ? 19 : 23, view.state, driveTone(view.stateTone), large ? 2 : 1);
-    const bool sdFault = sdWriteError || (status.recording && report.values.writeError);
-    advText(141, 23, !sdReady ? "NO SD" : sdFault ? "SD ERR" : "SD OK",
-            sdReady && !sdFault ? COLOR_GREEN : COLOR_RED);
+    advText(141, 23, view.storage, driveTone(view.storageTone));
     advText(184, 23, status.gps ? "GPS FIX" : "GPS WAIT", status.gps ? COLOR_GREEN : COLOR_ORANGE);
 
     // Keep every trip counter visible. The left tile follows the selected
@@ -2356,7 +2363,7 @@ bool verifyStorageReadWrite() {
 
 void initStorage() {
     trips.clear();
-    meshRadioCloseLog();
+    closeTripMeshLog();
     bool resumeMeshRadio = meshRadioSuspend();
     invalidateStorageList();
     pinMode(PIN_SD_CS, OUTPUT);
@@ -3224,7 +3231,10 @@ void serviceTrip() {
     if (!busy && trips.live()) flushLogIfDue(true);
     const bool finalCheck = trips.finishing() && !busy;
     trips.service(SD, tripSample(), busy);
-    if (finalCheck) serviceTripAlerts(true);
+    if (finalCheck) {
+        if (showDriveCheck && lastCheck == drive::Check::Draining) showDriveCheck = false;
+        serviceTripAlerts(true);
+    }
 }
 
 // Called after closing the log on every path which stops recording, including
@@ -3238,7 +3248,7 @@ void finishTrip() {
 void stopWardrive(bool manual) {
     if (!wardriveStarted && manual) {
         wardriveManualPaused = true;
-        meshRadioCloseLog();
+        closeTripMeshLog();
         refreshUi(true);
         return;
     }
@@ -3249,7 +3259,7 @@ void stopWardrive(bool manual) {
     if (logFile) {
         finalizeActiveLogFile();
     }
-    meshRadioCloseLog();
+    closeTripMeshLog();
     finishTrip();
     Serial.printf("Wardrive stopped manual=%s log=%s observations=%lu\n", manual ? "yes" : "no",
                   logPath.length() ? logPath.c_str() : "none",
@@ -3342,6 +3352,7 @@ void serviceMeshRadio() {
     String stamp;
     appendTimestampUtc(stamp);
     if (!meshRadioLog(packet, stamp.c_str(), fix.valid, fix.lat, fix.lon)) {
+        trips.writeFailed();
         Serial.println("MeshCore advert received but SD log write failed");
     }
 }
@@ -5243,7 +5254,7 @@ bool pauseRadiosForLinkTest() {
     stopCaptureScan();
     shutdownBleScanner();
     bool resumeMesh = meshRadioSuspend();
-    meshRadioCloseLog();
+    closeTripMeshLog();
     return resumeMesh;
 }
 
@@ -5371,7 +5382,7 @@ void testWifiLink() {
 
     if (uploadCancelRequested) {
         uploadState = UPLOAD_DONE;
-        uploadStatusText = "CANCEL";
+        uploadStatusText = "LINK CANCEL";
         setStorageNotice("CANCELED");
         Serial.println("WDG link test result=canceled");
     } else if (wifiOk && tlsOk) {
@@ -5886,8 +5897,11 @@ void verifyUploadHistory() {
     if (uploadCancelRequested) panel.message = "Cancelled / reopen to recheck";
     WiFi.disconnect(false, true);
     uploadRunning = uploadMode = uploadCancelRequested = false;
-    uploadState = previousState;
-    uploadStatusText = previousStatus;
+    // A newly verified receipt supersedes the earlier held status. This
+    // was a history lookup, so never reuse counters from an upload.
+    const bool updated = panel.state == WdgResult::Sent && panel.record.phase == 'V';
+    uploadState = updated ? UPLOAD_DONE : previousState;
+    uploadStatusText = updated ? String("HISTORY UPDATED") : previousStatus;
     restoreCaptureRadio();
     restoreUiFramebuffer();
 }
@@ -5903,7 +5917,7 @@ void prepareForUpload() {
     if (logFile) {
         finalizeActiveLogFile();
     }
-    meshRadioCloseLog();
+    closeTripMeshLog();
     finishTrip();
 }
 
@@ -6107,7 +6121,7 @@ void pauseForSerialDump() {
     if (logFile) {
         finalizeActiveLogFile();
     }
-    meshRadioCloseLog();
+    closeTripMeshLog();
     finishTrip();
 }
 
@@ -6738,7 +6752,7 @@ void setup() {
     sharedSpi.begin(PIN_SD_SCLK, PIN_SD_MISO, PIN_SD_MOSI, PIN_SD_CS);
     initDisplay();
     initStorage();
-    drawBootScreen(sdReady ? "STORAGE READY" : "NO SD CARD");
+    drawBootScreen(sdReady ? "SD MOUNTED" : "NO SD CARD");
     drawBootScreen("STARTING GNSS");
     initGps();
     drawBootScreen("STARTING RADIOS");

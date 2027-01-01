@@ -116,12 +116,30 @@ static void states() {
     previous.reported = {77, 22, 0, 0};
     for (auto code : {"IDLE", "NO SD", "SD WRITE RETRY", "SET WIFI + WDG KEY", "SET WI-FI NAME",
                       "WDG API KEY MISSING", "WIFI", "TLS", "LINK OK", "EMPTY", "ACTIVE",
-                      "CLEAN", "KEPT", "DELETED", "ERROR"}) {
+                      "LINK CANCEL", "HISTORY UPDATED", "CLEAN", "KEPT", "DELETED", "ERROR"}) {
         auto view = panel(code, previous, false, false, false);
         fits(view);
         assert(!*view.files[0] && !*view.files[1] && !*view.rows[0] && !*view.rows[1]);
         assert(view.tone != Tone::Good);
     }
+    // A cancelled connection test is separate from an interrupted upload.
+    auto link = panel("LINK CANCEL", previous, false, false, false);
+    assert(!strcmp(link.title, "Link test cancelled") && strstr(link.help, "No files sent"));
+    auto stopped = panel("CANCEL", previous, false, false, false);
+    assert(!strcmp(stopped.title, "Upload stopped") && strstr(stopped.files[0], "Files sent 1"));
+
+    // Verifying one receipt says nothing about the rest of the previous pass.
+    for (auto reason : {Result::Queued, Result::Uncertain}) {
+        auto held = previous;
+        held.record(Result::Failed);
+        held.record(reason);
+        auto verified = panel("HISTORY UPDATED", held, false, true, false);
+        fits(verified);
+        assert(verified.tone == Tone::Normal && !strcmp(verified.title, "Receipt updated"));
+        assert(strstr(verified.help, "one held file") && strstr(verified.hint, "H history"));
+        assert(!*verified.files[0] && !*verified.files[1] && !*verified.rows[0] && !*verified.rows[1]);
+    }
+
     Totals queued;
     queued.record(Result::Queued);
     auto p = panel(label(queued.stop), queued, false, false, false);

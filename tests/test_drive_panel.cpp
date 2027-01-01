@@ -144,6 +144,11 @@ int main() {
                 else t.ap = n;
                 auto v = home(st, report);
                 assert(strlen(v.nodes) * 6 <= 98 && strlen(v.hint) <= 38);
+                assert(strlen(v.storage) <= 6);
+                const bool clean = st.sd && !st.sdError && !report.historyError &&
+                                   !t.writeError && state != State::Unsaved;
+                assert((!strcmp(v.storage, "SD OK")) == clean);
+                assert((v.storageTone == Tone::Good) == clean);
                 assert(strlen(v.label) * 6 <= 96);
                 assert(strlen(v.state) * (strlen(v.state) <= 11 ? 12 : 6) <= 136);
                 assert(strlen(v.value) == digits && digits * 6 * countSize(digits) <= 96);

@@ -1,6 +1,6 @@
 # Cardputer ADV 1.1 and C5 nodes
 
-[Quick guide](../../docs/adv-110.md) · [1.1 handoff](../../docs/releases.md#hardware-handoff) · [First-time pairing](../../docs/build-and-provision.md)
+[Quick guide](../../docs/adv-110.md) · [Install 1.1](../../docs/releases.md) · [First-time pairing](../../docs/build-and-provision.md)
 
 ## Operation
 
@@ -87,7 +87,7 @@ or summary failure with or without successful row writes respectively.
 If the summary is unconfirmed, copy the totals before restarting. A
 **CHECK HISTORY** warning can relate to an older archive entry.
 [USB reports](../../docs/adv-052.md#copy-totals-over-usb) keep their original
-field names. The ADV reopens each closed local CSV to check its size
+field names. The ADV reopens closed local CSV and MeshCore logs to check each size
 against the bytes written. This cannot guarantee the card will survive
 a later failure.
 

@@ -11,6 +11,7 @@
 #include <helpers/StaticPoolPacketManager.h>
 
 #include "config.h"
+#include "trip_session.h"
 
 namespace {
 
@@ -483,6 +484,8 @@ void appendCsv(String &text, const char *value) {
   text += '"';
 }
 
+size_t expectedMeshBytes = 0;
+
 bool openMeshLog() {
   if (meshLog) return true;
   if (!SD.exists("/wardrive") && !SD.mkdir("/wardrive")) return false;
@@ -493,8 +496,12 @@ bool openMeshLog() {
     meshLog = SD.open(candidate, FILE_WRITE);
     if (!meshLog) return false;
     meshPath = candidate;
-    bool ok = meshLog.println("CardputerADV-MeshCore-2") > 0;
-    ok = meshLog.println("FirstSeen,RSSI,SNR,FrequencyMHz,PathHops,PathBytes,PublicKey,NodeType,Name,NodeLatitude,NodeLongitude,WDGEligible,ReceiverLatitude,ReceiverLongitude,RawPacket") > 0 && ok;
+    static constexpr char header[] =
+        "CardputerADV-MeshCore-2\r\n"
+        "FirstSeen,RSSI,SNR,FrequencyMHz,PathHops,PathBytes,PublicKey,NodeType,Name,"
+        "NodeLatitude,NodeLongitude,WDGEligible,ReceiverLatitude,ReceiverLongitude,RawPacket\r\n";
+    expectedMeshBytes = sizeof(header) - 1;
+    bool ok = meshLog.print(header) == expectedMeshBytes;
     meshLog.flush();
     status.logOpen = ok;
     pendingRows = 0;
@@ -625,6 +632,7 @@ bool meshRadioLog(const MeshRadioPacket &packet, const char *firstSeen, bool rec
     status.lastError = -1001;
     return false;
   }
+  expectedMeshBytes += written;
   ++status.logged;
   ++pendingRows;
   meshRadioFlush(false);
@@ -640,12 +648,13 @@ void meshRadioFlush(bool force) {
   lastFlushMs = now;
 }
 
-void meshRadioCloseLog() {
-  if (!meshLog) return;
+bool meshRadioCloseLog() {
+  if (!meshLog) return true;
   meshRadioFlush(true);
   meshLog.close();
   status.logOpen = false;
   Serial.printf("MeshCore log closed path=%s rows=%lu\n", meshPath.c_str(), static_cast<unsigned long>(status.logged));
+  return triplog::closedLogMatches(SD, meshPath.c_str(), expectedMeshBytes);
 }
 
 bool meshRadioSuspend() {

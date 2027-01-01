@@ -158,6 +158,36 @@ void historyAndErrors() {
     assert(trips.report({}).state == State::Unsaved);
 }
 
+void ejectAfterFailedSave() {
+    Card card;
+    Trips trip;
+    trip.mount(card);
+    trip.begin(card, {});
+    trip.stop({});
+    trip.service(card, {}, false);
+    trip.begin(card, {});
+    trip.row(Row::Wifi, true);
+    trip.stop({1000, 0, 0, 0});
+    card.fail = true;
+    trip.service(card, {}, false);
+    trip.browse(true);
+    assert(trip.report({}).state == State::Complete);
+    trip.ejected();
+    const auto retained = trip.report({});
+    assert(retained.count == 1 && retained.slot == 1);
+    assert(retained.state == State::Unsaved && retained.values.rows == 1);
+    assert(retained.values.seconds == 1 && trip.summaryWriteFailed());
+    assert(!strcmp(drivePanel::result(retained).title, "PARTIALLY SAVED"));
+    Card next;
+    trip.mount(next);
+    assert(!trip.count() && !trip.historyError());
+    trip.begin(next, {});
+    trip.stop({});
+    trip.service(next, {}, false);
+    trip.ejected();
+    assert(!trip.count());
+}
+
 void closedFiles() {
     Card card;
     assert(!closedLogMatches(card, nullptr, 5));
@@ -205,6 +235,20 @@ void saveLabels() {
     }
 }
 
+void meshOnlySave() {
+    Card card;
+    Trips trip;
+    trip.mount(card);
+    trip.begin(card, {0, 12, 0, 0});
+    trip.writeFailed();
+    trip.stop({1000, 13, 0, 0});
+    trip.service(card, {}, false);
+    trip.mount(card);
+    const auto result = trip.report({});
+    assert(!result.values.rows && result.values.mesh == 1 && result.values.writeError);
+    assert(!strcmp(drivePanel::result(result).title, "PARTIALLY SAVED"));
+}
+
 void reportBounds() {
     Report r;
     auto &s = r.values;
@@ -221,8 +265,10 @@ void reportBounds() {
 int main() {
     checkpointAndStop();
     historyAndErrors();
+    ejectAfterFailedSave();
     closedFiles();
     saveLabels();
+    meshOnlySave();
     reportBounds();
     puts("Trip sessions PASS: rollover, late writes, recovery, navigation, storage faults, USB fields");
 }

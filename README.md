@@ -1,10 +1,17 @@
 # Durin Wardriver 1.1
 
-**Cardputer ADV 1.1 · C5 0.4.2** · [Quick guide](docs/adv-110.md) · [1.1 hardware handoff](docs/releases.md#hardware-handoff)
+**Cardputer ADV 1.1 · C5 0.4.2** · [Download 1.1](https://github.com/n30nex/durin-wardriver/releases/tag/v1.1) · [Install](docs/releases.md) · [Quick guide](docs/adv-110.md)
 
-This branch is under review in [PR #5](https://github.com/jb66dmg52h-dotcom/durin-wardriver/pull/5).
-For the published version, use [1.0 downloads](https://github.com/n30nex/durin-wardriver/releases/tag/v1.0)
-and the [1.0 guide](docs/adv-100.md). Paired C5s on 0.4.2 can stay installed.
+Already paired? Install **[the ADV package](https://github.com/n30nex/durin-wardriver/releases/download/v1.1/durin-cardputer-adv.zip)**
+and leave your working C5 0.4.2 nodes in place.
+[Verify the download](https://github.com/n30nex/durin-wardriver/releases/download/v1.1/SHA256SUMS.txt) before flashing.
+This release belongs to the n30nex fork. [PR #5](https://github.com/jb66dmg52h-dotcom/durin-wardriver/pull/5)
+tracks the upstream review.
+
+![Simulated ADV recording, saved trip, write alert and trip totals](docs/durin-1.1-display.png)
+
+[Download the interactive display preview](https://github.com/n30nex/durin-wardriver/releases/download/v1.1/Durin-1.1-display.html)
+and open it in a browser. It uses sample totals and works offline.
 
 The ADV starts stopped. Check the card, nodes, GPS and battery on the
 opening screen. If it flags the last trip, press **8** before starting another.

@@ -108,6 +108,8 @@ inline Panel panel(const char *status, const Totals &totals, bool running, bool 
         {"WIFI", "Wi-Fi failed", "Check the Wi-Fi name and password.", Tone::Error, "6 Settings"},
         {"TLS", "Secure link failed", "Check internet access and WDG.", Tone::Error, "6 Settings"},
         {"LINK OK", "Link check passed", "This check sends no files.", Tone::Normal},
+        {"LINK CANCEL", "Link test cancelled", "No files sent during this test.", Tone::Normal, "1 Home"},
+        {"HISTORY UPDATED", "Receipt updated", "WDG confirmed one held file.", Tone::Normal},
         {"EMPTY", "Empty file", "Choose a file with data.", Tone::Warning, "4 Files"},
         {"ACTIVE", "File in use", "Stop recording first.", Tone::Warning, "S stop    4 Files"},
         {"KEPT", "Local file kept", "Check the SD card and file history.", Tone::Warning},

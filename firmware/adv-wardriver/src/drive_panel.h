@@ -43,13 +43,13 @@ inline Result result(const triplog::Report &r) {
                 ? (r.values.writeError ? "SD error   Copy totals before restart" :
                                          "Summary unconfirmed   Copy totals now")
                 : "SD write error   Check files";
-            return r.values.rows ? Result{"PARTIALLY SAVED", Tone::Alert, detail}
-                                 : Result{"SAVE FAILED", Tone::Fault, detail};
+            if (r.values.rows || r.values.mesh) return {"PARTIALLY SAVED", Tone::Alert, detail};
+            return {"SAVE FAILED", Tone::Fault, detail};
         }
         // Damage elsewhere in the archive is not evidence that this
         // particular trip lost rows. Avoid an unconditional all-clear.
         if (r.historyError) return {"CHECK HISTORY", Tone::Alert, "Check trip history and SD card"};
-        return {"SAVED", Tone::Good, r.values.rows ? "Trip saved" : "Summary saved   No rows"};
+        return {"SAVED", Tone::Good, (r.values.rows || r.values.mesh) ? "Trip saved" : "Summary saved   No rows"};
     case State::Empty:
         if (r.historyError) return {"CHECK HISTORY", Tone::Alert, "Check trip history on SD"};
         return {"NO TRIPS", Tone::Normal, "R starts a new trip"};
@@ -100,6 +100,8 @@ struct View {
     Tone nodeTone = Tone::Normal;
     const char *state = "STOPPED";
     Tone stateTone = Tone::Normal;
+    const char *storage = "SD OK";
+    Tone storageTone = Tone::Good;
     const char *label = "AP ROWS";
     bool bluetooth = false;
     char value[11]{}, fromNodes[11]{}, gps[6]{};
@@ -151,6 +153,13 @@ inline View home(const Status &s, const triplog::Report &r) {
     using triplog::State;
     View v;
     const auto &t = r.values;
+    if (!s.sd || s.sdError || t.writeError || r.state == State::Unsaved) {
+        v.storage = s.sd ? "SD ERR" : "NO SD";
+        v.storageTone = Tone::Fault;
+    } else if (r.historyError) {
+        v.storage = "SD ?";
+        v.storageTone = Tone::Alert;
+    }
     const bool empty = r.state == State::Empty;
     const bool live = s.recording;
     const bool current = live || r.state == State::Finishing;

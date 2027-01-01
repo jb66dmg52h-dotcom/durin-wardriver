@@ -60,6 +60,17 @@ public:
         archive.load(card);
     }
     void clear() { *this = Session{}; }
+    // Called after all writes settle and SD.end(). Keep the one summary
+    // that has no verified copy on disk until the next mount or reboot.
+    void ejected() {
+        if (mode != State::Unsaved) {
+            clear();
+            return;
+        }
+        archive = Store{};
+        hasSlot = false;
+        selected = 0;
+    }
     bool live() const { return mode == State::Live; }
     bool finishing() const { return mode == State::Finishing; }
     bool summaryWriteFailed() const { return overlay() && !writable; }

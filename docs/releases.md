@@ -1,24 +1,27 @@
-# Install Durin
+# Install Durin 1.1
 
-**Testing ADV 1.1 from PR #5?** Use the [hardware handoff](#hardware-handoff)
-and [1.1 quick guide](adv-110.md). The public downloads below are version 1.0.
-
-## Published 1.0 packages
-
-Open [Durin v1.0 downloads on n30nex’s fork](https://github.com/n30nex/durin-wardriver/releases/tag/v1.0).
+Open [Durin v1.1 downloads on n30nex’s fork](https://github.com/n30nex/durin-wardriver/releases/tag/v1.1).
 For an assembled cluster with paired C5s, download the **Cardputer ADV**
-package and [checksums](https://github.com/n30nex/durin-wardriver/releases/download/v1.0/SHA256SUMS.txt).
+package and [checksums](https://github.com/n30nex/durin-wardriver/releases/download/v1.1/SHA256SUMS.txt).
 The ADV includes the matching C5 application. C5 remains at 0.4.2.
 No node update is required for the new screens.
 
+For a walkthrough without a board, download the
+[offline preview](https://github.com/n30nex/durin-wardriver/releases/download/v1.1/Durin-1.1-display.html) and open it in a
+browser. It plays simulated trips. The [offline guide](https://github.com/n30nex/durin-wardriver/releases/download/v1.1/QUICK-START.txt)
+fits on the SD card. Neither file is needed to flash the board.
+
 | Download for an 8 MiB board | When to use it |
 | --- | --- |
-| [durin-cardputer-adv.zip](https://github.com/n30nex/durin-wardriver/releases/download/v1.0/durin-cardputer-adv.zip) | Install ADV 1.0 on an M5Stack Cardputer ADV. |
-| [durin-xiao-esp32c5.zip](https://github.com/n30nex/durin-wardriver/releases/download/v1.0/durin-xiao-esp32c5.zip) | Set up or recover a Seeed Studio XIAO ESP32-C5 over USB. This resets slot selection. |
+| [durin-cardputer-adv.zip](https://github.com/n30nex/durin-wardriver/releases/download/v1.1/durin-cardputer-adv.zip) | Install ADV 1.1 on an M5Stack Cardputer ADV. |
+| [durin-xiao-esp32c5.zip](https://github.com/n30nex/durin-wardriver/releases/download/v1.1/durin-xiao-esp32c5.zip) | Set up or recover a Seeed Studio XIAO ESP32-C5 over USB. This resets slot selection. |
 
-The v1.0 tag belongs to the fork. Follow [upstream PR #5](https://github.com/jb66dmg52h-dotcom/durin-wardriver/pull/5)
+The v1.1 tag belongs to the fork. Follow [upstream PR #5](https://github.com/jb66dmg52h-dotcom/durin-wardriver/pull/5)
 for review. [Upstream releases](https://github.com/jb66dmg52h-dotcom/durin-wardriver/releases)
 are separate. Use packages and checksums from the same release.
+
+If you need the previous release, use [v1.0](https://github.com/n30nex/durin-wardriver/releases/tag/v1.0)
+and the [1.0 guide](adv-100.md).
 
 ## Install over USB
 
@@ -43,7 +46,7 @@ mismatch. These checksums help detect damaged downloads.
 ## First start
 
 With a spare SD card installed, the ADV should start stopped. Press **T**
-to check storage. The [1.0 quick guide](adv-100.md) covers **R** to
+to check storage. The [1.1 quick guide](adv-110.md) covers **R** to
 record, **S** to stop, **8 Trip Stats** for totals and **5 WDG** for
 file results. Keep your card and receipts. For a held upload, see the
 [history guide](adv-051.md).

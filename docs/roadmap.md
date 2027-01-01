@@ -1,11 +1,12 @@
 # Durin roadmap
 
-**ADV 1.1** is in [PR #5](https://github.com/jb66dmg52h-dotcom/durin-wardriver/pull/5).
+**ADV 1.1** is available on the [n30nex fork](https://github.com/n30nex/durin-wardriver/releases/tag/v1.1).
+Upstream review continues in [PR #5](https://github.com/jb66dmg52h-dotcom/durin-wardriver/pull/5).
 Start with the [1.1 quick guide](adv-110.md). The opening screen shows
 the current setup and any previous trip warning. Save labels account
 for both data and summary writes, and optional trip sounds are available
 in Settings. WDG separates confirmed, queued and skipped results.
-C5 stays at 0.4.2. The [published release](releases.md) is still 1.0.
+C5 stays at 0.4.2. See the [installation guide](releases.md).
 
 ## What still needs hardware testing
 
