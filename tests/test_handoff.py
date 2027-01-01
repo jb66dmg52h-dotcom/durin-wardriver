@@ -22,7 +22,7 @@ class HandoffTests(unittest.TestCase):
         self.out = self.source / "handoff"
         self.node_version = handoff.c5_version()
         self.c5 = bytes(48) + self.node_version.encode().ljust(32, b"\0") + bytes(96)
-        self.adv = VERSION.encode() + b"\0" + self.c5
+        self.adv = b"DURIN ADV " + VERSION.encode() + b"\0" + self.c5
         self.pack()
 
     def pack(self, *, adv=None, c5=None, extra=None, stale=None):
@@ -75,13 +75,14 @@ class HandoffTests(unittest.TestCase):
         self.assertFalse(self.out.exists())
 
     def test_inconsistent_pair_even_with_matching_checksums(self):
-        misleading = self.c5 + VERSION.encode() + b"\0"
+        misleading = self.c5 + b"DURIN ADV " + VERSION.encode() + b"\0"
         wrong_node = self.c5[:48] + b"9.9.9".ljust(32, b"\0") + self.c5[80:]
         cases = {
             "stale ADV commit": {"stale": ADV},
             "stale C5 commit": {"stale": C5},
             "extra ADV file": {"extra": ADV},
             "extra C5 file": {"extra": C5},
+            "unrelated version string": {"adv": b"library " + VERSION.encode() + b"\0" + self.c5},
             "wrong ADV version": {"adv": b"stale\0" + self.c5},
             "ADV label only in C5": {"adv": b"old\0" + misleading, "c5": misleading},
             "wrong C5 version": {"adv": self.adv.replace(self.c5, wrong_node), "c5": wrong_node},

@@ -1,18 +1,10 @@
 # Project handoff for local work
 
-For **ADV 0.54 and C5 0.4.2**, start with the
-[USB report guide](docs/adv-054.md),
-[offline comparison guide](docs/adv-053.md),
-[hardware handoff](docs/releases.md#hardware-handoff), [trip guide](docs/adv-052.md),
-[upload history guide](docs/adv-051.md),
-[node controls](docs/adv-050.md) and [roadmap](docs/roadmap.md).
-ADV 0.52 and 0.53 reports still work. The new USB command needs ADV 0.54.
-Keep C5 0.4.2 installed. Use one accessible node for
-the first OTA if upgrading older nodes. Check **8 Trip Stats** before
-and after a normal restart. Copy a full `!REPORT` block each time.
-Use **Restart check** in **CLUSTER-HEALTH.html**. Check
-**4 Files → H** offline. Leave held files and their markers together. Keep logs,
-job IDs and credentials out of the report.
+Start with the [ADV 1.0 quick guide](docs/adv-100.md) and
+[installation instructions](docs/releases.md). Existing C5 0.4.2 nodes
+need no update. For physical tests, use the [hardware handoff](docs/releases.md#hardware-handoff).
+Keep credentials and raw logs private.
+
 The original phase-zero notes below describe the native-IDF reference
 master. The [ADV application](firmware/adv-wardriver/README.md) has its own
 display, storage and radio behavior.

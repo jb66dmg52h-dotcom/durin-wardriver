@@ -1,20 +1,21 @@
 # Keyboard dashboard
 
-For the **Cardputer ADV** application, use the [operating guide](../firmware/adv-wardriver/README.md)
-and [0.50 node controls](adv-050.md). In Nodes, Enter opens details,
-I checks inventory, U prompts for one C5 and A prompts for all base nodes.
-Stop recording before maintenance.
+## Cardputer ADV 1.0
 
-On [ADV 0.52](adv-052.md) and later, open **8 Trip Stats**. With recording stopped,
-press **;** or **,** for an older summary, **.** or **/** for a newer one
-and **Enter** to return home. Wait for **FINISHING** to clear before
-ejecting the card. An **INTERRUPTED** summary may omit recent rows.
-On ADV 0.54, [!REPORT](adv-054.md) follows the selection on this page.
-It includes the latest summary on other pages.
+| Keys | What they do |
+| --- | --- |
+| **1** | Home. **T** checks the card while stopped. |
+| **R** / **S** | Start or stop. **S** opens the trip totals when recording stops. |
+| **2** / **3** | Nodes or GPS details. |
+| **4** | Files. Select a file and press **H** for history. Press **E** to eject when stopped. |
+| **5** | WDG results. **U** or **Enter** starts an upload. **S** cancels one in progress. |
+| **6** / **7** | Settings or MeshCore. |
+| **8** | Trip Stats. **;** and **.** browse saved trips. **Enter** returns home. |
+| **Tab** / **Opt** | Next page or page menu. Check the highlighted action before pressing Enter. |
 
-On [ADV 0.51](adv-051.md) and later, open **4 Files**, highlight a log and press
-**H** for local upload history. **V** checks a held CSV online when
-available. **S** cancels the check. Press **H** to return to Files.
+See the [quick guide](adv-100.md), [ADV manual](../firmware/adv-wardriver/README.md),
+[node controls](adv-050.md) and [file history](adv-051.md). The first
+keypress wakes a sleeping display.
 
 ## Original native-IDF master
 

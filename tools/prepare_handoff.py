@@ -55,7 +55,7 @@ def stage(source, out, sha, version, repo, run):
         if image.count(payload) != 1 or b"DURIN_CI_INCREMENTAL_NODE" in image:
             raise ValueError("Expected the original clean embedded C5 application")
         # A version string in the embedded node cannot identify the ADV.
-        label = version.encode("ascii") + b"\0"
+        label = b"DURIN ADV " + version.encode("ascii") + b"\0"
         if image.count(label) <= payload.count(label):
             raise ValueError("Wrong ADV version")
         node_version = c5_version()
@@ -107,7 +107,7 @@ def stage(source, out, sha, version, repo, run):
 if __name__ == "__main__":
     head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
     config = (ROOT / "firmware/adv-wardriver/src/config.h").read_text(encoding="utf-8")
-    version = re.search(r'FIRMWARE_VERSION = "([^"]+)"', config).group(1)
+    version = re.search(r'^#define DURIN_ADV_VERSION "([^"]+)"', config, re.MULTILINE).group(1)
     stage(ROOT / "artifacts/release", ROOT / "artifacts/handoff", head, version,
           os.getenv("GITHUB_REPOSITORY", "jb66dmg52h-dotcom/durin-wardriver"),
           os.getenv("GITHUB_RUN_ID"))

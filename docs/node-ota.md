@@ -5,9 +5,9 @@
 If you already use Durin OTA, install **only** `durin-cardputer-adv.zip`
 from the [release](releases.md) on the ADV. Leave the C5s assembled. The
 matching application is embedded in the ADV. No SD file or C5 USB flash
-is needed. ADV 0.50 through [0.54](adv-054.md) use C5 0.4.2 and
+is needed. ADV 0.50 through [1.0](adv-100.md) use C5 0.4.2 and
 can update earlier Durin OTA builds. If your C5s already run 0.4.2,
-leave them in place. The new `!REPORT` command needs ADV 0.54.
+leave them in place.
 The optional auxiliary node 5 is always excluded.
 
 1. Stop with **S**. Use steady power on every board. Open **2 Nodes**.

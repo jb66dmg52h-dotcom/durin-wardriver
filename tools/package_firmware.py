@@ -64,7 +64,11 @@ def main():
         "durin-cardputer-adv", "M5Stack Cardputer ADV", "esp32s3",
         "adv-wardriver/.pio/build/cardputer_adv",
         [(0, "bootloader.bin"), (0x8000, "partitions.bin"), (0x10000, "firmware.bin")],
-        "This ADV includes the matching C5 application. No SD copy is needed.\n"
+        "Install only this ZIP for an existing cluster. Working C5 0.4.2 nodes\n"
+        "can stay installed. The ADV already carries the node firmware.\n\n"
+        "After installing, press T on Home for a storage check. The ADV starts\n"
+        "stopped. Trip totals include the node AP rows. Use 5 WDG to review\n"
+        "results. U or Enter on that page sends pending files.\n\n"
         "For paired OTA nodes, stop recording and open Nodes. Press I to check\n"
         "versions without updating. Use semicolon or period to select. Press U for\n"
         "that node, or A for all paired base nodes (1-4). Check the target and\n"

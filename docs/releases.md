@@ -1,46 +1,19 @@
-# Installing a Durin release
+# Install Durin 1.0
 
-**ADV 0.54** adds [one-command USB reports](adv-054.md). While stopped,
-send `!REPORT` at 115200 baud and open **CLUSTER-HEALTH.html** from the
-0.54 handoff to compare snapshots or check trip totals after a restart.
-Only the ADV needs updating for this command. C5 stays at 0.4.2.
+Open [Durin v1.0 downloads on n30nex’s fork](https://github.com/n30nex/durin-wardriver/releases/tag/v1.0).
+For an assembled cluster with paired C5s, download the **Cardputer ADV**
+package and [checksums](https://github.com/n30nex/durin-wardriver/releases/download/v1.0/SHA256SUMS.txt).
+The ADV includes the matching C5 application. C5 remains at 0.4.2.
+No node update is required for the new screens.
 
-Already on ADV 0.52 or 0.53? The new viewer still accepts the
-[individual diagnostic lines](adv-053.md) without a firmware update.
+| Download for an 8 MiB board | When to use it |
+| --- | --- |
+| [durin-cardputer-adv.zip](https://github.com/n30nex/durin-wardriver/releases/download/v1.0/durin-cardputer-adv.zip) | Install ADV 1.0 on an M5Stack Cardputer ADV. |
+| [durin-xiao-esp32c5.zip](https://github.com/n30nex/durin-wardriver/releases/download/v1.0/durin-xiao-esp32c5.zip) | Set up or recover a Seeed Studio XIAO ESP32-C5 over USB. This resets slot selection. |
 
-Open [GitHub Releases](https://github.com/jb66dmg52h-dotcom/durin-wardriver/releases)
-and expand **Assets** on the release you want. Choose the ZIP for your board.
-The automatic source archives contain code. The two downloads below contain
-compiled firmware for 8 MiB boards.
-
-| Board | Download | Use |
-| --- | --- | --- |
-| M5Stack Cardputer ADV (ESP32-S3) | `durin-cardputer-adv.zip` | Install the ADV and its matching C5 payload. |
-| Seeed Studio XIAO ESP32-C5 | `durin-xiao-esp32c5.zip` | Set up each C5 over USB before assembly, or recover it. |
-
-Already have paired C5s with the [OTA bootstrap](node-ota.md)? Install the
-new ADV, stop recording and open **2 Nodes**. Use **I** for inventory.
-From ADV 0.50 onward, **U** prompts for the selected C5 and **A** for
-the whole base group. Confirm the target with **Enter**. Older ADV builds use U
-for the entire group.
-Keep all boards powered until **VERIFIED**. A full progress bar only confirms
-that the ADV sent the bytes. Retry with **U** to skip confirmed builds.
-Reinstalling the C5 USB package resets the active slot to the factory image.
-The downloads contain no pairing keys. See the [provisioning guide](build-and-provision.md)
-for initial setup.
-
-ADV 0.52 and later support [trip summaries and recovery](adv-052.md).
-Open **8 Trip Stats** for the latest totals or use `!TRIP` over USB.
-The ADV still boots stopped. An interrupted summary shows only the last
-valid checkpoint. Keep the SD card and its receipts.
-
-Existing 0.4.1 nodes can stay installed. Install C5 0.4.2 over
-the air to enable [read-only firmware and health reports](adv-050.md).
-Use the [pre-drive checks](adv-049.md)
-and the [0.51 upload history guide](adv-051.md). While stopped, open
-**4 Files**, select a log and press **H** to read its history offline.
-**V** checks a held CSV with a 0.51 or newer receipt online without
-uploading the file again.
+The v1.0 tag belongs to the fork. Follow [upstream PR #5](https://github.com/jb66dmg52h-dotcom/durin-wardriver/pull/5)
+for review. [Upstream releases](https://github.com/jb66dmg52h-dotcom/durin-wardriver/releases)
+are separate. Use packages and checksums from the same release.
 
 ## Install over USB
 
@@ -62,28 +35,38 @@ at `0x9000` through `0xefff`. A full erase, a padded factory image or an
 incompatible existing layout can destroy pairing data. Never force a chip
 mismatch. These checksums help detect damaged downloads.
 
+## First start
+
+With a spare SD card installed, the ADV should start stopped. Press **T**
+to check storage. The [1.0 quick guide](adv-100.md) covers **R** to
+record, **S** to stop, **8 Trip Stats** for totals and **5 WDG** for
+file results. Keep your card and receipts. For a held upload, see the
+[history guide](adv-051.md).
+
+For a new cluster, follow [initial provisioning](build-and-provision.md).
+Existing paired C5s with the [OTA bootstrap](node-ota.md) can stay
+installed. If you need to check a node, open **2 Nodes** while stopped
+and press **I**. See [node controls](adv-050.md) before updating.
+
 ## Hardware handoff
 
-Open a successful **Firmware** run for the exact commit. Under **Artifacts**
-download `durin-hardware-handoff-1` (the last number is the run attempt).
-Sign in to GitHub if required. Push, pull request and manual runs retain this
-artifact for seven days. Save a local copy before it expires. A handoff is a
-pre-release. Only use it after the cluster, native and host jobs are green.
+For a bench check, open a successful **Firmware** run for the exact
+commit. Under **Artifacts**, download `durin-hardware-handoff-1` (the last
+number is the run attempt). Sign in to GitHub if required. Push, pull
+request and manual runs retain this pre-release artifact for seven days.
+Check that the cluster, native and host jobs passed.
 
-Extract the outer ZIP and read **START-HERE.txt**. The ADV folder is ready
-for the installation procedure above. The C5 factory package stays zipped in
-**recovery-only**. For an assembled cluster, use the ADV's built-in updater
-when a C5 update is needed. **CLUSTER-HEALTH.html** compares diagnostic
-lines locally in a browser. Return only the completed **REPORT.txt**.
-Before editing it, verify the extracted files against **SHA256SUMS.txt**
-from the root of the handoff, for example with `sha256sum -c SHA256SUMS.txt`.
+Extract the ZIP. Verify **SHA256SUMS.txt** in the handoff folder before
+editing any files, for example with `sha256sum -c SHA256SUMS.txt`.
+Read **START-HERE.txt** and leave the C5 recovery package zipped.
+Record the basic checks in **REPORT.txt**. No live WDG submission,
+USB diagnostic session or C5 update is needed.
 
-Compare the stopped summary on **8 Trip Stats** before and after a normal
-restart. In **REPORT.txt**, put the two full `!REPORT` blocks under
-**Before** and **After** in the hardware section. Leave the first pair of
-headings empty when using full blocks. For the upload history check,
-use **H** only. No account or live WDG request is needed. Leave job IDs,
-filenames and raw replies out of the report.
+If support requests more detail, see the [USB report guide](adv-054.md),
+[offline viewer](adv-053.md) and [bench tests](hardware-performance.md).
+Return only the requested report. Leave out private logs and credentials.
+
+### Prepare a handoff locally
 
 For a local handoff run `python tools/prepare_handoff.py` after the three
 packaging checks below. It reads the clean, verified ZIPs from

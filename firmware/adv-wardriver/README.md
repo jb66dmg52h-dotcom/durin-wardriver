@@ -1,19 +1,15 @@
-# Cardputer ADV wardriver + C5 nodes
+# Cardputer ADV 1.0 and C5 nodes
 
-Port of the user's esp32-c6-wardriver-handoff-2026-11-10.zip, not its C6 binaries.
-The original native-IDF master and prior artifacts remain as a fallback.
+[Quick guide](../../docs/adv-100.md) · [Install](../../docs/releases.md) · [First-time pairing](../../docs/build-and-provision.md)
 
 ## Operation
 
-**ADV 0.54** adds a [read-only USB report](../../docs/adv-054.md).
-With recording stopped and writes complete, send `!REPORT` followed by
-a newline at 115200 baud. Paste the complete block into the offline
-viewer. It also accepts [individual diagnostics](../../docs/adv-053.md)
-from earlier firmware.
-
-**ADV 0.52** adds [trip summaries and recovery](../../docs/adv-052.md)
-and keeps [0.51 upload history](../../docs/adv-051.md).
-The C5 stays on 0.4.2 and uses the same [node controls](../../docs/adv-050.md).
+On **1 Home**, the large counter is the current trip while recording.
+When stopped, the last saved or recovered trip is labeled **LAST**.
+**NODE AP ROWS** is included in the AP total. **GPS ROWS** measures
+position coverage across all saved CSV rows. **GPS FIX** shows the current
+status. **PAIRED** shows configured boards while the link is idle.
+**2 Nodes** shows individual links. C5 remains at 0.4.2.
 
 The ADV boots stopped. Press **T** on the dashboard to check the SD card,
 journal and node storage, or send `!CHECK` over USB. **R** repeats the test
@@ -58,7 +54,7 @@ The files and their receipts remain on the card by default. Selecting Upload on 
 individual MCL file uses that same signed path. The Nodes screen shows paired
 C5 health. The MeshCore screen shows radio activity.
 
-Use 1 for the dashboard, 2 for nodes, 3 for GNSS, 4 for files, 5 for uploads,
+Use 1 for Home, 2 for Nodes, 3 for GPS, 4 for Files, 5 for WDG,
 6 for settings, 7 for MeshCore and 8 for trip stats. Tab opens the next page. The MeshCore page shows radio RX, public-message and TX
 totals plus the three latest Public messages with direction, hops and age. Press
 Enter to compose, use the normal keyboard and Shift, Enter to queue the message,
@@ -71,9 +67,8 @@ The dashboard top bar shows a smoothed battery estimate from the ADV's GPIO10
 ADC and 2:1 divider. Empty/full calibration defaults are 3.30/4.10 V in config.h.
 On **8 Trip Stats**, press **S** to stop and wait for **FINISHING** to
 clear. Use **;** or **,** for older summaries and **.** or **/** for newer
-ones. **Enter** returns home. Send `!TRIP` with a newline for the selected
-summary, or the latest one from another screen. Copy only the `ADV_TRIP`
-line into the bench report.
+ones. **Enter** returns home. For support, see the optional
+[USB diagnostics](../../docs/adv-054.md).
 
 The last four saved trips are kept on the SD card. The ADV saves totals
 at start, about every 30 seconds when storage is available, and after
@@ -129,20 +124,19 @@ file before replacement.
 
 ### Reading WDG file results
 
-On **Uploads**, Enter or U processes up to 96 pending files per pass. Retained
-files with receipts do not use these slots. **MORE** means another pass is
-needed. Capture stays stopped until you press START again.
+Opening **5 WDG** only displays status. **U** or **Enter** processes up to
+96 pending files per pass. Retained files with receipts do not use these
+slots. **More files remain** indicates another pass is available. Capture
+stays stopped until the next start.
 
-The screen counts **files**. To check actual points or row-level decisions,
-look at your WDGWars profile. [WDGWars](https://wdgwars.pl/press) may merge
-samples or process a submission later. A local node acknowledgement, the WDG
-advert counter and a successful TLS link test cannot confirm credit.
+The screen separates file results from row counts. WDG may return imported,
+captured, duplicate and rejected row totals. A **?** means that field was
+absent. Counts can be partial, including successful batches before another
+batch failed. Check your WDG account for points.
 
-When WDG returns numeric `imported` or `captured` fields, the Uploads screen
-sums only the values reported by successful replies in this pass. A dash
-means no count was supplied for that field. These figures may be partial.
-They are separate from points, and they can include a successful batch
-even if a later batch or the local receipt write fails.
+When **Queued at WDG**, **Review needed** or **Files on hold** appears,
+check **4 Files → H** for the selected file's receipt before retrying.
+The table below uses the short receipt and status codes.
 
 An immediate success requires HTTP 200 or 201 and a complete JSON object
 with top-level `ok: true` or `success: true`, no pending job and no

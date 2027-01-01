@@ -1,9 +1,44 @@
 # Cardputer ADV and XIAO C5 performance
 
-The measurements below were made for ADV 0.48 and C5 0.4.1.
-[ADV 0.49](adv-049.md) adds a pre-drive check and two USB status flags. The display and keypad numbers
-come from deterministic host tests. Measure current draw, real SPI latency,
-OTA reliability and temperature on the assembled cluster before drawing
+For everyday use, see the [1.0 quick guide](adv-100.md). The checks below
+are optional bench procedures. Physical validation of ADV 1.0 on an
+assembled cluster remains open.
+
+## ADV 1.0 screen checks
+
+Use a spare card and a controlled bench setup. No live upload is needed.
+
+1. Boot stopped and press **T**. Confirm that **READY** leaves the ADV
+   stopped. Press **R** and check that the AP dashboard shows the current
+   trip. **AP ROWS** includes **NODE AP ROWS**. **GPS FIX** or **GPS WAIT**
+   describes the current position status. **GPS ROWS** shows the share
+   of CSV rows with a position. With no rows, coverage is unknown.
+2. Press **S** and let pending writes settle. **Trip Stats** opens
+   automatically. Compare the totals with the dashboard, allowing for
+   node writes that finished after stop. Look for readable storage
+   warnings and fresh counters at the start of the next trip.
+3. Open **5 WDG** and review existing file results and any reported row
+   counts. A **?** means WDG did not supply that count. File duplicates
+   and duplicate rows are separate figures.
+   Use **4 Files → H** for a saved receipt. Keep queued or uncertain
+   files and receipts together. The counts cannot establish WDG points.
+
+## Optional storage and diagnostic checks
+
+Power off before changing cards. With no card, expect **NO SD CARD**
+and a blocked start. Refit the spare and repeat **T**. With less than
+16 MiB free, expect **NEED 16 MIB FREE**. If a suitable spare is
+unavailable, skip that case. See the [storage checks](adv-049.md).
+
+For comparisons use [USB diagnostics](adv-054.md) and the
+[offline viewer](adv-053.md). On a configured cluster, check for
+`writer=1` and `inbox=1` in `ADV_HW`. Keep full terminal logs private.
+
+## Evidence behind the measurements
+
+The display and keypad figures below come from deterministic host tests
+for ADV 0.48 and C5 0.4.1. Measure current draw, real SPI latency, OTA
+reliability and temperature on the assembled cluster before drawing
 conclusions about battery runtime or field performance.
 
 ## First upgrade on an assembled cluster

@@ -1,18 +1,33 @@
 # Durin roadmap
 
-Status is tracked separately for software and physical tests. Use the
-[hardware handoff](releases.md#hardware-handoff) with an accessible spare
-C5 and SD card before relying on any build in an enclosure.
+**ADV 1.0** simplifies the AP dashboard, trip summary and WDG results.
+Start with the [quick guide](adv-100.md) or [download the fork release](releases.md).
+C5 stays at 0.4.2. The screens use the same controls and upload process.
+WDG still determines points.
 
-| Version | Software | Evidence still needed |
-| --- | --- | --- |
-| 0.49 | [Pre-drive checks and content-verified receipts](adv-049.md) | Missing and nearly full cards, journal recovery after interruption, real storage latency |
-| 0.50 | [Inventory, health, per-node OTA](adv-050.md) and a local diagnostic viewer | Mixed versions, a single-node trial with powered peers, skipped retry, recovery, measured memory and supply stability |
-| 0.51 | [Offline WDG history and optional CSV verification](adv-051.md) | Spare-card restart with an interrupted receipt, on-device history controls and redacted examples of final WDG replies for existing uploads. |
-| 0.52 | [Four recent trip summaries, checkpoint recovery and USB totals](adv-052.md) | Verify saved totals after restart, stop with pending writes and fallback after an interruption on an expendable setup. |
-| 0.53 | [Offline comparison of hardware and trip reports](adv-053.md) | Check readability on a phone, compare a known pair of ADV reports and verify that clearing the page removes the results. |
-| 0.54 | [One-command USB snapshots and restart checks](adv-054.md) | Compare two reports from one boot, repeat after a normal restart and check the stopped ADV with no SD card. |
-| 1.0 | Stable release candidate | Repeatable [bench results](hardware-performance.md), recovery procedure and operator sign-off |
+## What still needs hardware testing
+
+Use the [short handoff](releases.md#hardware-handoff) with a spare SD
+card. Check that the dashboard is legible, the AP total includes node
+rows and the GPS display makes sense with and without position data.
+Compare the final totals on **8 Trip Stats** and review
+**5 WDG** without initiating an upload.
+
+The [extended bench checks](hardware-performance.md) cover the remaining
+hardware questions. Record actual results for storage and restart recovery,
+mixed C5 versions, single-node OTA, power stability and responsiveness.
+A passing build alone cannot establish these results or WDG credit.
+
+## Earlier features
+
+| ADV | Guide |
+| --- | --- |
+| 0.54 | [USB snapshots and restart checks](adv-054.md) |
+| 0.53 | [Compare reports offline](adv-053.md) |
+| 0.52 | [Saved trip summaries and recovery](adv-052.md) |
+| 0.51 | [Upload history and optional CSV verification](adv-051.md) |
+| 0.50 | [Node inventory and per-node updates](adv-050.md) |
+| 0.49 | [Storage checks and receipts](adv-049.md) |
 
 ## How to test the next change
 
@@ -32,7 +47,5 @@ The Firmware workflow also builds the original master and standalone C5,
 checks the paired build, replays flash plans without a board and confirms
 a changed node application replaces the embedded copy.
 
-An inventory response verifies only the running build on that node at
-that time. It cannot establish sustained power, physical rollback or
-end-to-end service acceptance. Do not merge a queued or uncertain WDG
-result into a confirmed total. Leave source files and receipts together.
+See [node status definitions](adv-050.md) and [upload history](adv-051.md)
+for help interpreting a result.

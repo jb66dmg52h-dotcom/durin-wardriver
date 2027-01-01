@@ -27,6 +27,7 @@
 #include "display_bands.h"
 #include "adv_keypad.h"
 #include "drive_check.h"
+#include "drive_panel.h"
 #include "trip_archive.h"
 #include "trip_session.h"
 #include "usb_report.h"
@@ -36,6 +37,7 @@
 #include "wdg_http.h"
 #include "wdg_history.h"
 #include "wdg_receipt.h"
+#include "wdg_panel.h"
 static uint32_t nodeDrive;
 #include "../../common/node_auto.h"
 #include "mesh_radio.h"
@@ -1763,6 +1765,68 @@ void drawUploadHistory() {
             panel.verifiable() ? "V verify online    H back" : "H back", COLOR_CYAN);
 }
 
+uint16_t driveTone(drivePanel::Tone tone) {
+    switch (tone) {
+    case drivePanel::Tone::Good: return COLOR_GREEN;
+    case drivePanel::Tone::Alert: return COLOR_ORANGE;
+    case drivePanel::Tone::Fault: return COLOR_RED;
+    default: return COLOR_CYAN;
+    }
+}
+
+void drawHome(const AdvNodesStatus &nodes) {
+    const drivePanel::Status status{
+        wardriveStarted, captureMode == CAPTURE_BT, sdReady, sdWriteError, gpsHasFreshFix(),
+        nodes.enabled, bool(nodeAutoState.suppressed), bool(nodeAutoState.probing),
+        nodes.writerReady && nodes.inboxReady, nodes.online, nodes.configured
+    };
+    // Home always shows the current or newest trip, even when browsing older entries on 8.
+    const auto view = drivePanel::home(status, trips.report(tripSample(), true));
+    advText(111, 5, view.nodes, driveTone(view.nodeTone));
+    advText(5, 23, view.state, driveTone(view.stateTone));
+    advText(96, 23, !sdReady ? "NO SD" : sdWriteError ? "SD ERROR" : "SD OK",
+            sdReady && !sdWriteError ? COLOR_GREEN : COLOR_RED);
+    advText(180, 23, status.gps ? "GPS FIX" : "GPS WAIT", status.gps ? COLOR_GREEN : COLOR_ORANGE);
+
+    gfx->fillRect(4, 37, 140, 76, COLOR_PANEL);
+    const size_t digits = strlen(view.value);
+    const int scale = drivePanel::countSize(digits);
+    const uint16_t accent = status.bluetooth ? COLOR_BT_ACCENT : COLOR_AP_ACCENT;
+    advText(74 - 3 * int(strlen(view.label)), 44, view.label, COLOR_WHITE);
+    advText(74 - 3 * scale * int(digits), 83 - 4 * scale, view.value, accent, scale);
+    advText(154, 41, "NODE AP ROWS", COLOR_TEXT_MUTED);
+    advText(154, 54, view.fromNodes, COLOR_WHITE, strlen(view.fromNodes) <= 6 ? 2 : 1);
+    advText(154, 79, "GPS ROWS", COLOR_TEXT_MUTED);
+    advText(154, 91, view.gps, COLOR_WHITE, 2);
+    advText(5, 121, view.hint, driveTone(view.hintTone));
+}
+
+void drawWdg() {
+    // No file or row results exist on first opening the page after boot.
+    if (!uploadRunning && !uploadRequested && uploadStatusText == "IDLE") {
+        advText(5, 27, "WDG uploads", COLOR_CYAN, 2);
+        advText(5, 54, "No upload results since startup.", COLOR_WHITE);
+        advText(5, 69, "4 Files > H for saved receipts", COLOR_WHITE);
+        gfx->fillRect(4, 91, 232, 30, COLOR_PANEL);
+        advText(12, 102, wardriveStarted ? "S stop before uploading" :
+                !sdReady || sdWriteError ? "1 Home > T check storage" :
+                "U / Enter send pending files", COLOR_CYAN);
+        return;
+    }
+    const auto view = wdg::panel(uploadStatusText.c_str(), uploadTotals, uploadRunning,
+                                 uploadState == UPLOAD_ERROR, uploadRequested);
+    const uint16_t color = view.tone == wdg::Tone::Error ? COLOR_RED :
+                           view.tone == wdg::Tone::Warning ? COLOR_ORANGE :
+                           view.tone == wdg::Tone::Good ? COLOR_GREEN : COLOR_CYAN;
+    advText(5, 21, view.title, color, 2);
+    advText(5, 43, view.files[0], COLOR_WHITE);
+    advText(5, 56, view.files[1], COLOR_WHITE);
+    advText(5, 71, view.rows[0], COLOR_CYAN);
+    advText(5, 84, view.rows[1], COLOR_CYAN);
+    advText(5, 101, view.help, color);
+    advText(5, 119, view.hint, COLOR_WHITE);
+}
+
 void drawTripStats() {
     using triplog::State;
     const auto report = trips.report(tripSample());
@@ -1775,27 +1839,31 @@ void drawTripStats() {
         advText(5, 118, "ENTER home", COLOR_TEXT_MUTED);
         return;
     }
-    bool live = report.state == State::Live;
-    bool warning = report.historyError || s.writeError || report.state == State::Interrupted;
+    const bool live = report.state == State::Live;
+    const bool finishing = report.state == State::Finishing;
+    const bool warning = report.historyError || s.writeError || report.state == State::Interrupted;
     String title = report.state == State::Unsaved ? "NOT SAVED" : triplog::label(report.state);
     title += String("  ") + report.slot + "/" + report.count;
     if (report.historyError) title += "  CHECK TRIPS";
     if (s.writeError) title += "  SD ERR";
-    advText(5, 21, title, warning ? COLOR_ORANGE : live ? COLOR_MAGENTA : COLOR_CYAN);
+    advText(5, 22, title, warning ? COLOR_ORANGE : live ? COLOR_GREEN : COLOR_CYAN);
+
+    const bool btOnly = s.bt && !s.ap;
+    advText(5, 38, String(btOnly ? "BT ROWS " : "AP ROWS ") + (btOnly ? s.bt : s.ap),
+            btOnly ? COLOR_BT_ACCENT : COLOR_AP_ACCENT, 2);
+    advText(5, 62, String("Node AP ") + s.nodes + (btOnly ? "  AP " : "  BT ") + (btOnly ? s.ap : s.bt), COLOR_WHITE);
+    advText(5, 76, String("GPS rows ") + (s.rows ? String(triplog::gpsPercent(s)) + "%" : String("--")) +
+            "   Files " + s.files, COLOR_WHITE);
     char elapsed[16];
     snprintf(elapsed, sizeof(elapsed), "%02lu:%02lu:%02lu",
              (unsigned long)(s.seconds / 3600), (unsigned long)(s.seconds / 60 % 60),
              (unsigned long)(s.seconds % 60));
-    advText(5, 36, elapsed, COLOR_WHITE, strlen(elapsed) <= 10 ? 2 : 1);
-    advText(139, 40, String(s.meters / 1000.0, 2) + " km", COLOR_CYAN);
-    advText(5, 58, String("AP ") + s.ap + "    BT " + s.bt, COLOR_AP_ACCENT);
-    advText(5, 72, String("NODE AP ") + s.nodes + "   MESH " + s.mesh, COLOR_BT_ACCENT);
-    advText(5, 86, String("ROWS ") + s.rows + "   GPS " +
-            (s.rows ? String(triplog::gpsPercent(s)) + "%" : String("-")));
-    advText(5, 100, String("FILES ") + s.files + "   DUP " + s.duplicates);
-    advText(5, 119, live ? "S stop   TAB next" :
-            report.state == State::Finishing ? "Saving pending rows..." :
-            report.count > 1 ? "; older  . newer  ENTER home" : "ENTER home   R start", COLOR_TEXT_MUTED);
+    advText(5, 90, String(elapsed) + "    " + String(s.meters / 1000.0, 2) + " km", COLOR_WHITE);
+    if (!live && !finishing && report.count > 1) advText(5, 105, "; older   . newer", COLOR_TEXT_MUTED);
+    advText(5, 120, live ? "S stop   ENTER home" :
+            finishing ? "Saving rows   Keep card inserted" :
+            warning ? "4 check files   ENTER home" : "5 WDG   4 files   ENTER home",
+            warning || finishing ? COLOR_ORANGE : COLOR_CYAN);
 }
 
 void refreshUi(bool force) {
@@ -1810,28 +1878,29 @@ void refreshUi(bool force) {
     auto mesh = meshRadioStatus();
     gfx->fillScreen(COLOR_BLACK);
     gfx->fillRect(0, 0, 240, 17, COLOR_PANEL);
-    const char *titles[] = {"WARDRIVE", "NODES",    "GNSS",       "SD FILES", "UPLOADS",
-                            "SETTINGS", "MESHCORE", "TRIP STATS", "MODES",    "AXON"};
-    advText(5, 5,
-            pageMenuOpen ? String(PROJECT_NAME) + " / PAGES"
-                         : String(PROJECT_NAME) + " / " + titles[activeScreen],
-            COLOR_CYAN);
-    if (!pageMenuOpen) {
-        String radioStatus =
-            nodes.enabled ? String("NODES ") + nodes.online + "/" + nodes.configured : "SOLO";
-        advText(150, 5, radioStatus, COLOR_AP_ACCENT);
+    const char *titles[] = {"HOME", "NODES", "GPS", "FILES", "WDG",
+                            "SETTINGS", "MESHCORE", "TRIP STATS", "MODES", "AXON"};
+    if (!pageMenuOpen && activeScreen == SCREEN_DASHBOARD) {
+        advText(5, 5, ADV_LABEL, COLOR_CYAN);
+    } else {
+        advText(5, 5, String(PROJECT_NAME) + " / " + (pageMenuOpen ? "PAGES" : titles[activeScreen]), COLOR_CYAN);
     }
-    if (!pageMenuOpen && (activeScreen == SCREEN_DASHBOARD || activeScreen == SCREEN_NODES)) {
+    if (!pageMenuOpen) {
+        if (activeScreen == SCREEN_NODES) {
+            const String link = nodes.enabled ? String(nodes.online) + "/" + nodes.configured + " ONLINE" :
+                                String(nodes.configured) + " PAIRED";
+            advText(122, 5, link, COLOR_AP_ACCENT);
+        }
         uint8_t percent = ui_battery_percent(batteryMillivolts, BATTERY_EMPTY_MV, BATTERY_FULL_MV);
         uint16_t color = percent > 50 ? COLOR_GREEN : percent > 20 ? COLOR_ORANGE : COLOR_RED;
         advText(211, 5, batteryMillivolts ? String(percent) + "%" : "--%", color);
     }
     if (pageMenuOpen) {
-        const char *labels[] = {wardriveStarted ? "STOP WD" : "WARD",
+        const char *labels[] = {wardriveStarted ? "STOP" : (gpsHasFreshFix() ? "START" : "HOME"),
                                 "NODES",
-                                "GNSS",
+                                "GPS",
                                 "FILES",
-                                "UPLOAD",
+                                "WDG",
                                 "SETTINGS",
                                 "MESH",
                                 "TRIP",
@@ -1850,7 +1919,7 @@ void refreshUi(bool force) {
             advText(x + (112 - strlen(labels[i]) * 6) / 2, y + 5, labels[i],
                     selected || stopTile ? COLOR_WHITE : COLOR_TEXT_WARM);
         }
-        const char *openPage[] = {"dashboard", "nodes",    "GNSS",       "files", "uploads",
+        const char *openPage[] = {"dashboard", "nodes",    "GPS",        "files", "WDG",
                                   "settings",  "MeshCore", "trip stats", "modes", "Axon"};
         static_assert(sizeof(openPage) / sizeof(openPage[0]) == UI_PAGE_COUNT, "Missing page hint");
         String hint = "ENTER opens ";
@@ -1882,54 +1951,7 @@ void refreshUi(bool force) {
                 !batteryMillivolts || pct <= 15 ? COLOR_ORANGE : COLOR_WHITE);
         advText(5, 116, ok ? "R start    T recheck    Back close" : "T retry    Back close", COLOR_CYAN);
     } else if (activeScreen == SCREEN_DASHBOARD) {
-        bool storageHealthy = sdReady && !sdWriteError;
-        if (wardriveStarted && !storageHealthy) {
-            advText(5, 22, "NOT SAVING", COLOR_RED);
-        } else {
-            advText(5, 22,
-                    wardriveStarted        ? "REC"
-                    : !storageHealthy      ? "CHECK SD"
-                    : wardriveManualPaused ? "STOPPED"
-                    : gpsHasFreshFix()     ? "READY"
-                                           : "WAIT GPS",
-                    wardriveStarted ? COLOR_MAGENTA : COLOR_ORANGE);
-        }
-        advText(90, 22,
-                !sdReady       ? "NO SD"
-                : sdWriteError ? "SD ERROR"
-                               : "SD OK",
-                storageHealthy ? COLOR_GREEN : COLOR_RED);
-        advText(178, 22, gpsHasFreshFix() ? "GPS FIX" : "NO FIX",
-                gpsHasFreshFix() ? COLOR_GREEN : COLOR_ORANGE);
-        String count = String(captureMode == CAPTURE_AP ? totalApCount : totalBtCount);
-        String sats = String(satelliteCount());
-        gfx->drawRect(4, 38, 153, 95, COLOR_DARK_GRAY);
-        gfx->drawRect(164, 38, 73, 95, COLOR_DARK_GRAY);
-        const char *countLabel = captureModeName(captureMode);
-        advText(4 + (153 - strlen(countLabel) * 12) / 2, 50, countLabel, COLOR_AP_ACCENT, 2);
-        uint8_t countSize = count.length() <= 4   ? 5
-                            : count.length() <= 6 ? 4
-                            : count.length() <= 8 ? 3
-                                                  : 2;
-        advText(4 + (153 - static_cast<int>(count.length()) * 6 * countSize) / 2, 76, count,
-                COLOR_AP_ACCENT, countSize);
-        if (wardriveStarted && captureMode == CAPTURE_AP && trip.startedMs) {
-            uint32_t rate =
-                ui_rate_per_minute(totalApCount - trip.startAp, millis() - trip.startedMs);
-            String rateText = String(rate) + " AP/MIN";
-            advText(4 + (153 - static_cast<int>(rateText.length()) * 6) / 2, 122, rateText,
-                    COLOR_TEXT_MUTED);
-        }
-        if (!wardriveStarted) {
-            const char *hint = trips.finishing() ? "8 finishing" :
-                               trips.historyError() ? "8 check trips" :
-                               trips.interrupted() ? "8 interrupted" : "T check    R start";
-            advText(12, 120, hint, trips.interrupted() || trips.historyError() ? COLOR_ORANGE : COLOR_CYAN);
-        }
-        advText(176, 50, "SATS", COLOR_MAGENTA, 2);
-        uint8_t satsSize = ui_counter_text_size(sats.length());
-        advText(164 + (73 - static_cast<int>(sats.length()) * 6 * satsSize) / 2, 79, sats,
-                COLOR_MAGENTA, satsSize);
+        drawHome(nodes);
     } else if (activeScreen == SCREEN_NODES) {
         drawNodePanel(nodes, nodeUpdate);
     } else if (activeScreen == SCREEN_GPS) {
@@ -1983,23 +2005,7 @@ void refreshUi(bool force) {
         advText(5, 112, "ARROWS browse H history U send D del", COLOR_TEXT_MUTED);
         advText(5, 125, "SHIFT+D all E eject ENTER confirm", COLOR_TEXT_MUTED);
     } else if (activeScreen == SCREEN_UPLOADS) {
-        advText(5, 25, uploadStatusText.substring(0, 19),
-                uploadState == UPLOAD_ERROR ? COLOR_RED : COLOR_CYAN, 2);
-        advText(5, 51, String("Sent ") + uploadTotals.sent + " Dup " + uploadTotals.duplicate +
-                           " Skip " + uploadTotals.skipped + " Fail " + uploadTotals.failed);
-        gfx->fillRect(35, 66, 170, 25, COLOR_BLUE);
-        gfx->drawRect(35, 66, 170, 25, COLOR_CYAN);
-        advText(uploadRunning ? 80 : 90, 75, uploadRunning ? "UPLOADING..." : "UPLOAD ALL",
-                COLOR_WHITE);
-        const auto &rows = uploadTotals.reported;
-        if (rows.imported >= 0 || rows.captured >= 0) {
-            auto count = [](int64_t n) { return n < 0 ? String("-") : String(n); };
-            advText(5, 101, String("WDG imported ") + count(rows.imported) +
-                               " captured " + count(rows.captured), COLOR_GREEN);
-        } else {
-            advText(5, 101, "File results. Check WDG for points.", COLOR_GREEN);
-        }
-        advText(5, 116, "U upload all  S stop  4 > H history", COLOR_TEXT_MUTED);
+        drawWdg();
     } else if (activeScreen == SCREEN_SETTINGS) {
         const char *labels[] = {"WIFI",        "PASSWORD",  "THEME",       "LED",   "SAVER",
                                 "PICKUP WAKE", "MESH BEEP", "AXON DETECT", "CONFIG"};

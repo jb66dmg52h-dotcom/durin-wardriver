@@ -160,7 +160,7 @@ footer {font-size:13px; margin-top:25px; color:var(--sub)}
 <main>
 <header>
   <div class="brand"><svg width="33" height="28" viewBox="0 0 34 28" aria-hidden="true"><path d="M1 20h6l5-15 6 19 5-13 4 9h6" fill="none" stroke="currentColor" stroke-width="3" stroke-linejoin="round"/></svg><b>DURIN</b></div>
-  <span class="source">Offline viewer · 0.54</span>
+  <span class="source">Offline viewer · 1.0</span>
 </header>
 <section id="entry">
   <div class="heading">
@@ -195,7 +195,7 @@ footer {font-size:13px; margin-top:25px; color:var(--sub)}
   <summary>How to collect and open reports</summary>
   <ol>
     <li>Stop with <code>S</code> and wait for writes to finish. Open a USB terminal at 115200 baud. End each command with a newline.</li>
-    <li>On ADV 0.54, use <code>8</code> to select a saved trip or stay on the dashboard for the newest. Send <code>!REPORT</code>. Copy every line from <code>ADV_REPORT</code> through <code>ADV_END</code>.</li>
+    <li>On ADV 0.54 or later, use <code>8</code> to select a saved trip or stay on the dashboard for the newest. Send <code>!REPORT</code>. Copy every line from <code>ADV_REPORT</code> through <code>ADV_END</code>.</li>
     <li>For a restart check, repeat after a normal restart with the same SD card and trip. Paste one block per side. Choose <b>Compare</b>, then <b>Restart check</b>.</li>
     <li>Node results are cached. For a fresh inventory, run <code>!NODE_INFO</code> first and wait for it to finish. The storage test <code>!CHECK</code> stays separate.</li>
     <li>On older firmware use <code>!TRIP</code>, <code>!CHECK</code>, <code>!HW</code> or <code>!NODE_STATUS</code>. Include the node header and every node row. Keep individual lines separate from full blocks.</li>
@@ -616,7 +616,7 @@ function buildComparison(before, after, sameBoot = false) {
 const columnNames = ["Measurement", ...sideNames, "Change"];
 function serialize(model, isSample = false) {
     const fields = values => model.columns.map(i => values[i]).join("\t");
-    const lines = ["Durin 0.54 · " + (isSample ? "SIMULATED DATA · " : "") + model.title,
+    const lines = ["Durin 1.0 · " + (isSample ? "SIMULATED DATA · " : "") + model.title,
                    model.context, ...model.warnings];
     if (model.restart) lines.push("", "Restart check · " + model.restart.status, model.restart.message);
     for (const s of model.sections) lines.push("", s.title, s.note, fields(columnNames), ...s.rows.map(fields));
@@ -751,7 +751,7 @@ byId("sample").onclick = () => {
     const trip = "ADV_TRIP v=1 state=COMPLETE slot=1 count=2 seconds=720 meters=970 ap=18 bt=6 nodes=4 mesh=2 duplicates=4 rows=24 gps_rows=18 files=1 write_error=0 history_error=0";
     const [, hardware, header, ...peers] = sample.split("\n");
     function example(stamp, hw) {
-        return ["ADV_REPORT " + stamp, trip, hw, header.replace("adv=0.50","adv=0.54"),
+        return ["ADV_REPORT " + stamp, trip, hw, header.replace("adv=0.50","adv=1.0"),
                 ...peers, "ADV_END " + stamp].join("\n");
     }
     reports = readPair(

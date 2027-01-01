@@ -1,133 +1,51 @@
-DURIN   /   HARDWARE HANDOFF
+DURIN   /   START HERE
 Cardputer ADV @ADV@   |   XIAO ESP32-C5 @C5@
 Commit @COMMIT@
 Build @BUILD@
 
-This is a pre-release for a bench check. No compilation is required.
-ADV 0.52 and 0.53 users can review existing reports in CLUSTER-HEALTH.html
-without flashing either board. See step 6. The new !REPORT command needs
-ADV 0.54. For a firmware bench check, follow the steps below.
+1   INSTALL THE ADV
 
-Start with the ADV. The correct C5 app is already inside its firmware.
-Use a spare SD card and keep your known-good firmware and settings.
+    Extract the handoff. Follow durin-cardputer-adv/README.txt. Confirm
+    the board, port and 8 MiB layout before writing. Back up settings.
+    Stop if the layout is unknown. Never force a mismatch or erase all.
+    Leave paired C5s in place. The recovery-only ZIP resets C5 slots.
 
-1   INSTALL ONLY THE CARDPUTER ADV
+2   CHECK A TRIP
 
-    Extract the whole handoff. Inside durin-cardputer-adv, read README.txt
-    and confirm the board, port, 8 MiB flash and installed layout. Use its
-    esptool command from that folder. The plan uses separate images and
-    skips Durin's pairing area. Never use a full erase or force a mismatch.
-    If the layout is unknown, stop before writing.
+    With power off, fit a spare SD card with at least 16 MiB free.
+    Confirm @ADV@ starts stopped. Press T and look for READY.
+    On a controlled setup, press R and look for RECORDING.
+    AP ROWS includes NODE AP ROWS. GPS FIX means a current position.
+    GPS ROWS shows the share of this trip's CSV rows with a position.
+    If you see WRITE ALERT, stop and check the card.
 
-    Confirm @ADV@ on the startup screen. The ADV should boot stopped.
-    Leave assembled C5s connected normally. The recovery-only ZIP resets
-    C5 slot selection. Do not use it for routine cluster updates.
+    Press S to stop. Trip Stats opens automatically. Keep power on
+    until FINISHING clears, then check the final totals. Press 8 to
+    return here later. If you see a storage warning, keep the card
+    and note the message.
 
-2   CHECK THE ADV WITH A SPARE CARD
+3   REVIEW WDG
 
-    With power off, fit a known-good card with more than 16 MiB free.
-    Boot and press T on the stopped dashboard. Look for READY. Check the
-    reported free space, node storage, GPS and battery. This test stays
-    stopped. A GPS warning indoors and zero online peers at rest are OK.
+    Open 5 WDG to review file results and any row counts WDG returned.
+    WDG decides points. Skip U and Enter here to avoid starting an upload.
+    If you see Queued at WDG, Review needed or Files on hold, keep
+    the log and receipt together. Open 4 Files, select the log and
+    press H for offline history.
 
-    Optional USB terminal at 115200 baud. End each command with a newline.
-    Send !CHECK for the separate storage test. A configured cluster
-    should have writer=1 and inbox=1. Keep this result in your notes.
+That completes the basic check. Use REPORT.txt for feedback. Leave out
+raw logs, names, addresses, coordinates, credentials and WDG job IDs.
 
-    Power down before removing the card. Start without the card. Press T
-    and then R. Expect NO SD CARD and no recording. While stopped,
-    !REPORT should still work. Power down, put the card back, boot and
-    retry T. With your spare card and a controlled test setup, press R.
-    Open 8 Trip Stats and check for LIVE. Wait at least 30 seconds and
-    press S. Allow any FINISHING state to clear. Expect COMPLETE.
-    Copy the final totals, especially if NOT SAVED appears.
-    If using USB, send !REPORT while stopped and idle. Copy the entire
-    block from ADV_REPORT through ADV_END into REPORT.txt below the second
-    Before heading. Include ADV_TRIP, ADV_HW, ADV_NODES and all ADV_NODE
-    lines between the markers. If you get an error, record it in notes.
-    Let pending work finish and close any prompts before trying again.
+Quick guide   @BASE@/docs/adv-100.md
+WDG history   @BASE@/docs/adv-051.md
 
-    After a normal restart, confirm the ADV stays stopped. Open 8 and
-    select the same trip. Send !REPORT again and put that entire block
-    below the second After heading. Compare totals. Use ; or , for older
-    and . or / for newer trips. !TRIP and !REPORT use the displayed trip
-    on 8 and the latest elsewhere. Enter returns home. No deliberate
-    power loss is needed.
+OPTIONAL SUPPORT
 
-    A near-full spare card should refuse to start when below 16 MiB free.
-    Skip that case if you do not already have a suitable spare.
+    For a requested USB report, stop and wait for writes to finish.
+    At 115200 baud send !REPORT and a newline. Copy the whole block
+    from ADV_REPORT through ADV_END. Keep ADV_TRIP, ADV_HW, ADV_NODES
+    and all ADV_NODE rows together.
+    CLUSTER-HEALTH.html can read REPORT.txt offline.
 
-3   CHECK THE CLUSTER WITHOUT UPDATING
-
-    Stop with S if needed. Open 2 Nodes and power your paired C5s.
-    I checks the installed builds without sending firmware. Allow up to
-    15 seconds. An older node including 0.4.1 should say LEGACY. An idle
-    link after the check is normal. Select with ; and . then press Enter
-    for details. Back returns to the list. Copy the results to REPORT.txt.
-
-    Try U and cancel with Back. Check that no update starts. The optional
-    fifth peer is status only. A new prompt expires after 30 seconds.
-    Over USB, !NODE_INFO starts inventory and !NODE_STATUS prints results.
-    !REPORT includes cached node results. It starts no inventory. Keep
-    separate node findings in the notes when using full blocks in step 2.
-    To compare the results on a computer or phone, see step 6.
-
-4   OPTIONAL OTA ON ONE ACCESSIBLE NODE
-
-    Keep your known-good firmware and a recovery path. Use stable power.
-    In Nodes select one paired base C5 with ; and . Press U. Check that
-    the prompt names exactly that node and C5 @C5@. Enter confirms.
-    Keep all boards powered through 100% and VERIFYING until VERIFIED.
-
-    Press I again. Look for MATCH, firmware @C5@ and fresh details.
-    Confirm that all other C5s were left alone. Repeat U on this same
-    node with the identical ADV binary. It should skip the write. If
-    unconfirmed, report the displayed code. Do not erase or re-pair.
-    The same version text can describe different compiled builds.
-
-    A asks to update ALL paired base nodes. Only do this when intended
-    and after the first node is verified. Never unplug during an update.
-
-5   CHECK UPLOAD HISTORY OFFLINE
-
-    Stop with S. Open 4 Files and wait for indexing. Use the arrows to
-    select a test log. Press H for history and H again for the list.
-    Restart and check the same log. Skip if no test log is available.
-    A queued receipt should stay QUEUED. An interrupted upload with
-    only its initial record should stay REVIEW. Keep the log and receipt
-    together. Do not press U or V during this check.
-
-6   COMPARE REPORTS OFFLINE
-
-    Open CLUSTER-HEALTH.html from the extracted folder in a browser.
-    Choose Try sample to see an example. For your own check, use Clear,
-    paste one snapshot per box and choose Compare. Leave either box
-    empty to review one snapshot. The viewer runs offline.
-
-    Or choose Open report and select REPORT.txt. For full blocks from
-    step 2, leave both headings in the trip section empty. Do not
-    add other diagnostic lines. Choose Compare, then Restart check.
-    Expect Trip totals match for the same COMPLETE trip with no SD errors.
-
-    With full blocks the viewer checks automatically whether it can show
-    ADV counter changes. For individual readings use the separate trip and
-    hardware sections. Choose Same ADV boot only if the ADV ran without
-    restarting. Clear the viewer when done. It sends nothing and keeps
-    no history. Save comparison creates a local file without the raw boot
-    marker. The original REPORT.txt still includes that marker.
-
-7   SEND BACK THE RESULTS
-
-    Complete REPORT.txt. Record skipped tests honestly. No live WDG
-    submission is needed. Do not share raw logs, SSIDs, addresses, keys,
-    coordinates, SD contents or credentials. Use the field guide for
-    receipt recovery and the OTA guide for any unexpected update result.
-
-    USB reports  @BASE@/docs/adv-054.md
-    Viewer guide @BASE@/docs/adv-053.md
-    Trip guide   @BASE@/docs/adv-052.md
-    WDG history  @BASE@/docs/adv-051.md
-    Nodes guide  @BASE@/docs/adv-050.md
-    SD guide     @BASE@/docs/adv-049.md
-    OTA guide    @BASE@/docs/node-ota.md
-    Measurements @BASE@/docs/hardware-performance.md
+    USB guide   @BASE@/docs/adv-054.md
+    Bench tests @BASE@/docs/hardware-performance.md
+    Nodes       @BASE@/docs/node-ota.md

@@ -1,84 +1,33 @@
 DURIN   /   HARDWARE RESULTS
 ADV @ADV@    C5 @C5@    Commit @COMMIT@
 
-Date and time zone
-ADV model and board revision
-C5 models and number paired
-Power supply and connection type
-SD model, capacity and free space
-Prior ADV and C5 versions if known
+Board, SD card and number of paired nodes
+Mark each PASS / FAIL / SKIPPED.
 
-Mark each PASS / FAIL / SKIPPED. Add the displayed result or reason.
+[       ] ADV starts stopped and T shows READY
+[       ] R starts a trip and the AP dashboard is readable
+[       ] S stops recording and 8 Trip Stats shows the final totals
+[       ] 5 WDG shows the current file status without starting an upload
 
-[       ] ADV boots stopped and shows @ADV@
-[       ] T checks storage and stays stopped
-[       ] Missing SD prevents a start
-[       ] Reinserted card passes T
-[       ] R starts and S stops on the controlled test setup
-[       ] 8 Trip Stats shows LIVE, then COMPLETE after stopping
-[       ] Normal restart stays stopped and restores the final totals
-[       ] Older and newer trips are selectable, if available
-[       ] Optional !TRIP follows the selection and Enter returns home
-[       ] Under 16 MiB free prevents a start, if tested
-[       ] Keyboard, display sleep and wake
-[       ] Node storage ready and pairing retained
-[       ] I shows results within 15 seconds without an OTA transfer
-[       ] Legacy and powered-off peers are distinct
-[       ] Enter displays details and Back returns to the list
-[       ] U prompts for the selected ID and Back cancels
-[       ] Waiting 30 seconds cancels the prompt
-[       ] Optional selected OTA reaches VERIFIED
-[       ] Other nodes and optional peer 5 stay untouched
-[       ] New I reports MATCH and version @C5@ for the updated node
-[       ] Optional repeat skips the already current node
-[       ] Optional A checks all base nodes and skips identical builds
-[       ] While stopped, H in 4 Files opens history and H returns
-[       ] Same local receipt status after restart, if available
-[       ] Optional offline comparison in CLUSTER-HEALTH.html
-[       ] Optional !REPORT works while stopped without a card
-[       ] Optional !REPORT includes matching ADV_REPORT and ADV_END lines
-[       ] Optional Restart check finds matching COMPLETE trip totals
+If anything went wrong
+Which step and what appeared on screen?
+What did you expect?
+Did a normal restart help?
+Other notes
 
-Viewer check, if tested
-Browser and screen size
-Actual ADV version used for the reports
-What changed between snapshots, such as a restart or a node update
-Expected and observed comparison
+Omit raw logs, SSIDs, addresses, coordinates, credentials and job IDs.
 
-For Open report, keep all four headings on lines by themselves.
-Use one complete !REPORT block per side in the second pair only.
-Leave the first pair empty with full blocks. Do not add other
-diagnostic lines to the same side. For older readings use the two
-separate sections. A side may be empty. Put comments at the end.
+OPTIONAL DIAGNOSTICS
 
-Trip state before and after restart
-Seconds from S to COMPLETE, or display message if it failed
+For !REPORT, leave the first pair blank and paste each full block
+under the second pair of headings. A side may be empty. Keep the
+headings on their own lines. Do not mix extra lines with a full block.
+
 Optional ADV_TRIP lines only, before and after restart
 Before
 After
 
-Upload history status before and after restart (labels only)
-Omit filenames, job IDs, raw replies and account details.
-
-Selected node ID and version before update
-Optional OTA results
-Node 1
-Node 2
-Node 3
-Node 4
-Elapsed time, errors or unconfirmed nodes
-
 Hardware section for full !REPORT blocks, ADV_REPORT through ADV_END
-For older reports follow the original instruction below.
-Paste only ADV_CHECK, ADV_HW, ADV_NODES and ADV_NODE lines here
+For older reports use ADV_CHECK, ADV_HW, ADV_NODES and ADV_NODE here.
 Before
 After
-
-If any check failed
-Steps to reproduce
-Expected and observed behavior
-Did a normal restart recover it?
-Were files kept intact?
-Other notes
-
-Do not include raw logs, SSIDs, addresses, coordinates or secrets.
