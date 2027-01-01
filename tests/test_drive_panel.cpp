@@ -72,7 +72,19 @@ int main() {
     r.state = State::Finishing;
     assert(strstr(home(s, r).hint, "Keep card"));
     r.state = State::Complete;
+    view = home(s, r);
+    assert(!strcmp(view.label, "AP ROWS") && !strcmp(view.state, "STOPPED"));
+    assert(strstr(view.hint, "R new trip") && strstr(view.hint, "8 history"));
+    for (auto counter : {view.value, view.fromNodes, view.rows, view.files, view.mesh,
+                         view.other, view.duplicates}) assert(!strcmp(counter, "0"));
+    assert(!strcmp(view.gps, "--") && r.values.ap == 28); // History stays intact.
+    s.bluetooth = true;
+    assert(!strcmp(home(s, r).label, "BT ROWS"));
+    s.bluetooth = false;
+    r.values.writeError = true;
     assert(!strcmp(home(s, r).label, "LAST AP ROWS"));
+    assert(!strcmp(home(s, r).value, "28"));
+    r.values.writeError = false;
     r.state = State::Interrupted;
     assert(strstr(home(s, r).hint, "interrupted"));
     r.historyError = true;
@@ -104,7 +116,7 @@ int main() {
                     if (state == State::Complete || state == State::Unsaved ||
                         state == State::Finishing || state == State::Interrupted) {
                         Status stopped{false, false, true, false, false, false, false, false, true, 0, 0};
-                        assert(!strcmp(home(stopped, report).state, v.title));
+                        assert(!strcmp(home(stopped, report).state, saved ? "STOPPED" : v.title));
                     }
                     for (auto code : {drive::Check::Ready, drive::Check::Busy, drive::Check::Draining,
                                       drive::Check::NoCard, drive::Check::Capacity, drive::Check::LowSpace,
@@ -151,11 +163,13 @@ int main() {
                 assert((v.storageTone == Tone::Good) == clean);
                 assert(strlen(v.label) * 6 <= 96);
                 assert(strlen(v.state) * (strlen(v.state) <= 11 ? 12 : 6) <= 136);
-                assert(strlen(v.value) == digits && digits * 6 * countSize(digits) <= 96);
-                assert(strlen(v.rows) == digits && strlen(v.mesh) == digits);
-                assert(strlen(v.duplicates) == digits && strlen(v.files) == digits);
+                const bool fresh = clean && state == State::Complete;
+                unsigned width = fresh ? 1 : digits;
+                assert(strlen(v.value) == width && width * 6 * countSize(width) <= 96);
+                assert(strlen(v.rows) == width && strlen(v.mesh) == width);
+                assert(strlen(v.duplicates) == width && strlen(v.files) == width);
                 assert(strlen(v.other) <= 10 && strlen(v.rows) * 6 <= 60);
-                assert(!strcmp(v.gps, "100%") && strlen(v.fromNodes) <= 10);
+                assert(!strcmp(v.gps, fresh ? "--" : "100%") && strlen(v.fromNodes) <= 10);
                 ++cases;
             }
         }

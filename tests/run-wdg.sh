@@ -17,3 +17,11 @@ c++ -std=c++17 -Wall -Wextra -Werror -g "${flags[@]}" \
     -DWDG_HOST_TEST -Itests/node-writer-host -Ifirmware/adv-wardriver/src tests/test_journal.cpp \
     $(pkg-config --cflags --libs libcjson libcrypto) -o tests/build/test_journal
 tests/build/test_journal
+
+cc -std=c11 -Wall -Wextra -Werror -g "${flags[@]}" -Ifirmware/common \
+    -c firmware/common/mesh_upload.c -o tests/build/cleanup_parser.o
+c++ -std=c++17 -Wall -Wextra -Werror -g "${flags[@]}" \
+    -DWDG_HOST_TEST -Itests/node-writer-host -Ifirmware/adv-wardriver/src tests/test_safe_cleanup.cpp \
+    tests/build/cleanup_parser.o \
+    $(pkg-config --cflags --libs libcjson libcrypto) -o tests/build/test_safe_cleanup
+tests/build/test_safe_cleanup

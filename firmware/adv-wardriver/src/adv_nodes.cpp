@@ -30,6 +30,10 @@ uint32_t sequence;
 QueueHandle_t queue;
 int8_t lastRssi[MAX_NODE_PEERS];
 struct NodeStats { uint32_t batches, observations, duplicates; } nodeStats[MAX_NODE_PEERS];
+// Report attempts can repeat. Count a saved row only once its writer
+// confirms it. Keep this display state separate from wire ACK statistics.
+struct TripCounts { uint32_t reports, saved; uint8_t outcome; } tripCounts[MAX_NODE_PEERS];
+uint32_t displayedDrive;
 cl_node_health nodeHealth[MAX_NODE_PEERS];
 // Keep boot identity across temporary link shutdown and fresh inventory runs.
 uint64_t lastSeenBoot[MAX_NODE_PEERS];
@@ -346,6 +350,11 @@ bool advNodesCheckStorage() {
     status.inboxReady = queue != nullptr;
     return status.writerReady && status.inboxReady;
 }
+void advNodesBeginTrip(uint32_t drive) {
+    displayedDrive = drive;
+    memset(tripCounts, 0, sizeof(tripCounts));
+}
+
 void advNodesInit() {
     bool loaded = config_load(&config);
     if (loaded) {
@@ -443,7 +452,12 @@ void advNodesDrainWrites() {
         activeWrites[i]={};
         ++delivery[i][done.result];
         countNodeWrite(done);
-        if(done.result==CL_SAVED) ++status.saved;
+        if (done.drive == displayedDrive && done.result != CL_INACTIVE && tripCounts[i].reports)
+            tripCounts[i].outcome = done.result;
+        if (done.result == CL_SAVED) {
+            ++status.saved;
+            if (done.drive == displayedDrive) ++tripCounts[i].saved;
+        }
         if(done.result>=CL_NO_POSITION) ++status.skipped;
         if(status.enabled && i<peerCount() && peers[i].boot==done.boot &&
            peers[i].session==done.session)
@@ -570,6 +584,7 @@ void advNodesService(bool capture) {
                 cl_observation o;
                 if(cl_obs_decode(m.payload,m.length,&o)!=1) { ++status.rejected; continue; }
                 ++receivedRows[i]; p.last_us=now;
+                if (capture) ++tripCounts[i].reports;
                 NodeResult outcome=CL_WRITER_FULL;
                 auto &current=activeWrites[i];
                 if(current.seq && current.seq==m.seq && current.boot==m.boot) outcome=CL_QUEUED;
@@ -585,6 +600,7 @@ void advNodesService(bool capture) {
                 // Count every delivery status sent, including QUEUED lease
                 // renewals, so receipt and ACK outcome totals are auditable.
                 ++delivery[i][outcome];
+                if (capture) tripCounts[i].outcome = outcome;
                 deliveryAck(i,m.seq,m.session,outcome);
                 continue;
             }
@@ -600,8 +616,11 @@ void advNodesService(bool capture) {
                 nodeStats[i].batches++;
                 nodeStats[i].observations += count;
                 for (unsigned j = 0; j < count; j++) {
-                    if (capture && advLogNode(items[j])) status.saved++;
-                    else status.skipped++;
+                    if (capture) ++tripCounts[i].reports;
+                    if (capture && advLogNode(items[j])) {
+                        ++status.saved;
+                        ++tripCounts[i].saved;
+                    } else status.skipped++;
                 }
             } else {
                 status.duplicates++;
@@ -643,6 +662,9 @@ uint8_t advNodeDetails(AdvNodeDetail *details, uint8_t capacity) {
         details[i].online = ageUs >= 0 && ageUs < 6000000;
         details[i].rssi = lastRssi[i];
         details[i].ageMs = ageUs >= 0 ? static_cast<uint32_t>(ageUs / 1000) : UINT32_MAX;
+        details[i].tripReports = tripCounts[i].reports;
+        details[i].tripSaved = tripCounts[i].saved;
+        details[i].tripOutcome = tripCounts[i].outcome;
         details[i].receipts=receivedRows[i];
         details[i].queued=delivery[i][CL_QUEUED];
         details[i].duplicates=delivery[i][CL_DUPLICATE];

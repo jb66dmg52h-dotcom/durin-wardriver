@@ -12,8 +12,24 @@ Mark each PASS / FAIL / SKIPPED.
 [       ] Optional TRIP BEEP setting survives a restart
 [       ] 5 WDG shows the current file status without starting an upload
 
+Optional 1.2 bench checks on a separate setup
+[       ] Local + cluster CSV data rows match the display after restart
+[       ] FILES includes each CSV with a confirmed row
+[       ] Two trips without reboot, second starts at zero, first kept on 8
+[       ] Optional N5 detail shows link, last contact and saved rows
+[       ] Shift+L locks and unlocks Home, G0 and Opt
+[       ] Dim and Night persist and wake correctly, Day restores RGB
+[       ] C5 check explains the selected node without starting an update
+[       ] Restart review stays stopped and identifies the saved checkpoint
+[       ] Settings recover, and FORGET removes disposable sign-in files
+[       ] Cleanup keeps pending files and rechecks the confirmed batch
+[       ] Offline ADV installer verifies the board and preserves pairing
+
 If anything went wrong
 Which step and what appeared on screen?
+Local rows / cluster rows / displayed CSV rows / displayed files
+Optional N5 model / firmware / last contact age / reports / saved rows
+C6 screen during recording / ADV last report / result after Stop
 What did you expect?
 Did a normal restart help?
 Other notes

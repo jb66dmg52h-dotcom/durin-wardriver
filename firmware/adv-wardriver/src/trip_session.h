@@ -38,6 +38,7 @@ class Session {
     uint64_t lastWrite = 0;
     bool hasSlot = false;
     bool writable = false;
+    bool clusterFileCounted = false;
     uint8_t selected = 0;
 
     bool overlay() const { return mode != State::Empty; }
@@ -86,6 +87,7 @@ public:
     void begin(Card &card, Sample sample) {
         if (live() || finishing()) return;
         current = Summary{};
+        clusterFileCounted = false;
         selected = 0;
         start = sample;
         lastWrite = sample.now;
@@ -101,6 +103,16 @@ public:
         if (kind == Row::Bluetooth) ++current.bt;
         else ++current.ap;
         if (kind == Row::Node) ++current.nodes;
+    }
+    // One journal-backed CL CSV belongs to each trip. A first successful
+    // node completion can arrive after Stop, while the summary is draining.
+    void clusterRow() {
+        if (!live() && !finishing()) return;
+        if (!clusterFileCounted) {
+            ++current.files;
+            clusterFileCounted = true;
+        }
+        row(Row::Node, true);
     }
     void file() { if (live()) ++current.files; }
     void writeFailed() { if (live() || finishing()) current.writeError = true; }

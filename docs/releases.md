@@ -1,5 +1,8 @@
 # Install Durin 1.1
 
+**1.2 is under review.** Keep the 1.1 cluster test on this release.
+Keep 1.2 unpublished during the 1.1 hardware follow-up and 1.2 bench checks. For branch checks, use the [1.2 guide](adv-120.md).
+
 Open [Durin v1.1 downloads on n30nex’s fork](https://github.com/n30nex/durin-wardriver/releases/tag/v1.1).
 For an assembled cluster with paired C5s, download the **Cardputer ADV**
 package and [checksums](https://github.com/n30nex/durin-wardriver/releases/download/v1.1/SHA256SUMS.txt).
@@ -73,6 +76,14 @@ USB diagnostic session or C5 update is needed.
 If support requests more detail, see the [USB report guide](adv-054.md),
 [offline viewer](adv-053.md) and [bench tests](hardware-performance.md).
 Return only the requested report. Leave out private logs and credentials.
+
+### ADV installer preview
+
+Non-release builds also produce `durin-adv-installer-1`, with the same
+run-attempt suffix and seven-day retention. It is a separate offline
+installer for the ADV. Its contents and checksums are separate from the
+hardware handoff and release downloads. See the [installer guide](installer.md)
+for device checks, browser support and offline build steps.
 
 ### Prepare a handoff locally
 

@@ -8,6 +8,23 @@ for both data and summary writes, and optional trip sounds are available
 in Settings. WDG separates confirmed, queued and skipped results.
 C5 stays at 0.4.2. See the [installation guide](releases.md).
 
+## ADV 1.2 in review
+
+[1.2](adv-120.md) adds restart review, recoverable SD settings, sign-in removal,
+a Home key lock, three brightness levels, reduced motion, C5 guidance and a
+preview of verified files for cleanup. The [desktop installer](installer.md)
+bundles the checked ADV image for offline installation.
+
+The 1.1 field report included a local CSV discrepancy, a quiet auxiliary
+peer and totals that appeared to carry over. This branch verifies local
+rows, includes the cluster CSV in **FILES**, and starts a new trip at zero.
+The ESP32-C6 standalone uses the existing N5 delivery format. Its status and
+the ADV's [N5 details](node-ota.md#what-aux-and-lost-mean) can help identify
+where contact or storage stopped. The physical causes remain unconfirmed.
+
+**Release gate** — Review the 1.1 hardware follow-up and run the [1.2 bench checks](hardware-performance.md#adv-12-bench-checks)
+on a spare setup. Keep the public download on 1.1 during review.
+
 ## What still needs hardware testing
 
 Check the startup panel, final save label, restart and optional alerts.

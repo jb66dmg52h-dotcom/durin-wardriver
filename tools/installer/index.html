@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Durin · Cardputer ADV installer</title>
+<style>
+:root{color-scheme:dark;background:#0c1116;color:#f1f6fb;font:16px/1.5 system-ui,sans-serif;--lime:#b9f660;--soft:#a9b9c7}
+*{box-sizing:border-box}
+body{margin:0;background:radial-gradient(ellipse at 80% 10%,#142833,transparent 58%);min-height:100vh}
+main{max-width:758px;padding:clamp(20px,6vh,64px) 20px;margin:auto}
+header,footer,.actions,.top{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+header{font-weight:800;letter-spacing:.12em;color:var(--lime)}
+header span,code,small{font:13px/1.5 ui-monospace,Consolas,monospace;letter-spacing:0;color:var(--soft)}
+h1{font-size:clamp(30px,5vw,44px);line-height:1.15;letter-spacing:-.045em;margin:26px 0 8px}
+p{margin:0;color:var(--soft)}
+ol{list-style:none;padding:0;margin:26px 0 22px;display:grid;gap:16px}
+li{display:flex;gap:14px;align-items:baseline}
+li span{flex:none;color:var(--lime);font:600 13px ui-monospace,monospace}
+section{border-radius:18px;background:#15202a;border:1px solid #354653;padding:clamp(16px,4vw,28px)}
+h2{font-size:21px;margin:0 0 6px;letter-spacing:-.025em}
+[data-state=error] h2{color:#ffbd7f}
+[data-state=done] h2{color:var(--lime)}
+.actions{justify-content:start;margin-top:20px}
+button{font:inherit;font-weight:700;color:#12200b;background:var(--lime);border:0;border-radius:10px;padding:12px 22px;cursor:pointer}
+button:hover:enabled{filter:brightness(1.1)}button:disabled{background:#34444e;color:#a7b3be;cursor:default}
+#cancel{color:#dae3eb;background:transparent}
+:focus-visible{outline:3px solid #6ecffc;outline-offset:4px}
+label{display:flex;align-items:flex-start;gap:10px;margin-top:20px;cursor:pointer}
+input{flex:none;width:19px;height:19px;accent-color:var(--lime)}
+progress{display:block;width:100%;height:12px;margin:18px 0 0;accent-color:var(--lime)}
+[hidden]{display:none}
+details{margin:18px 0;color:var(--soft);font-size:14px}summary{cursor:pointer;color:#d7e2ed}
+details p{margin:10px 0}code,pre{overflow-wrap:anywhere;white-space:pre-wrap}
+pre{max-height:240px;overflow:auto;padding:14px;background:#080e13}
+footer{padding-top:14px;border-top:1px solid #2e3b45}
+</style>
+<main>
+<header>DURIN <span id="version">LOCAL INSTALLER</span></header>
+<h1>Install on Cardputer ADV</h1>
+<p>Only for the M5Stack Cardputer ADV with 8 MiB flash. Keep C5 nodes disconnected.</p>
+<ol>
+<li><span>01</span><div><strong>Save your work.</strong> Stop recording, wait for writes to finish and back up the board. Installing replaces its firmware.</div></li>
+<li><span>02</span><div><strong>Connect with a USB data cable.</strong> Use desktop Chrome or Edge. Close serial monitors and other tabs using the port.</div></li>
+<li><span>03</span><div><strong>Choose your ADV port.</strong> The check may restart the board. You decide whether to install after the check.</div></li>
+</ol>
+<section id="panel">
+<h2 id="title">Checking firmware</h2>
+<p id="status" role="status">Verifying the three images included in this file.</p>
+<noscript>Enable JavaScript in a supported desktop browser.</noscript>
+<progress id="progress" max="100" value="0" aria-label="Install progress" hidden></progress>
+<label id="confirm" hidden><input type="checkbox" id="agree" autocomplete="off">I checked the physical board is a Cardputer ADV and backed up my data.</label>
+<div class="actions">
+<button id="choose" disabled>Choose USB port</button>
+<button id="write" hidden disabled>Install firmware</button>
+<button id="cancel" hidden>Disconnect</button>
+</div>
+</section>
+<details><summary>What will change?</summary>
+<p>The installer checks for an ESP32-S3, 8 MiB flash, supported security settings and a matching or empty partition table. A chip check alone cannot identify the board model.</p>
+<p>It writes the bootloader at <code>0x0000</code>, partition table at <code>0x8000</code> and application at <code>0x10000</code>. It skips the Durin pairing area at <code>0x9000–0xEFFF</code>. It never erases the whole chip or updates C5 nodes.</p>
+<p>Source ADV ZIP SHA-256</p><code id="hash"></code>
+<p>Build commit</p><code id="commit"></code>
+</details>
+<details><summary>Port missing or connection failed?</summary>
+<p>Try a different data cable and a direct USB port. Close any other program connected to the board. If needed, enter the bootloader using your board’s instructions and choose its new port.</p>
+<p>If your browser blocks USB serial access for local files, use the matching ADV ZIP and follow its README. Keep browser and device protections enabled.</p>
+</details>
+<footer><small>Offline · No uploads or account</small><details><summary>Software licenses</summary><pre>@NOTICES@</pre></details></footer>
+</main>
+<script type="application/json" id="payload">@PAYLOAD@</script>
+<script>@APP@</script>
+</html>

@@ -3,6 +3,9 @@ Cardputer ADV @ADV@   |   XIAO ESP32-C5 @C5@
 Commit @COMMIT@
 Build @BUILD@
 
+BRANCH REVIEW ONLY. Keep the main test cluster on release 1.1.
+Use these checks on a separate backed-up bench setup.
+
 1   INSTALL THE ADV
 
     Extract the handoff. Follow durin-cardputer-adv/README.txt. Confirm
@@ -38,10 +41,26 @@ Build @BUILD@
     the log and receipt together. Open 4 Files, select the log and
     press H for offline history.
 
+4   CHECK THE 1.2 CONTROLS
+
+    Compare CSV ROWS with the actual local and cluster data rows.
+    Exclude the two header lines in each CSV. Keep any partial file.
+    In Nodes, read SAVED and open N5 details if paired. Record its
+    last contact, reports, saved rows and last result. AUX is its role.
+    Compare the C6 cluster screen while the ADV says RECORDING.
+    Stop, check Trip Stats and press R. Expect zeroes for the new trip
+    and the previous summary on 8 after stopping again.
+    On Home, Shift+L locks. Confirm S, G0 and Opt have no effect.
+    Release Shift, then Shift+L unlocks. Test Day, Dim and Night in
+    Settings. On Nodes, I checks versions without installing firmware.
+    On a spare card, Shift+D under Files previews eligible logs.
+    Press Backspace to cancel. Test destructive actions with dummy files
+    only. See the bench guide for reset and interrupted-write checks.
+
 That completes the basic check. Use REPORT.txt for feedback. Leave out
 raw logs, names, addresses, coordinates, credentials and WDG job IDs.
 
-Quick guide   @BASE@/docs/adv-110.md
+Quick guide   @BASE@/docs/adv-120.md
 WDG history   @BASE@/docs/adv-051.md
 
 OPTIONAL SUPPORT

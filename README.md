@@ -1,6 +1,21 @@
-# Durin Wardriver 1.1
+# Durin Wardriver
 
-**Cardputer ADV 1.1 · C5 0.4.2** · [Download 1.1](https://github.com/n30nex/durin-wardriver/releases/tag/v1.1) · [Install](docs/releases.md) · [Quick guide](docs/adv-110.md)
+**ADV 1.2 in review · C5 0.4.2** · [1.2 guide](docs/adv-120.md) · [1.2 bench checks](docs/hardware-performance.md#adv-12-bench-checks) · [Installer preview](docs/installer.md)
+
+**Use [1.1](https://github.com/n30nex/durin-wardriver/releases/tag/v1.1) for the current cluster test.**
+The 1.2 release is on hold during the 1.1 hardware follow-up.
+[Install 1.1](docs/releases.md) · [1.1 guide](docs/adv-110.md)
+
+On 1.2, the ADV reads local rows back before counting them. **FILES**
+includes the cluster CSV. **R** starts at zero and **8** keeps earlier trips.
+Open **2 Nodes** for confirmed rows per peer and [N5 diagnostics](docs/node-ota.md#what-aux-and-lost-mean).
+**Shift+L** locks Home. **6 Settings** has brightness and sign-in controls.
+**2 Nodes** explains what to do after a version check.
+An unexpected restart opens a review screen when recovery needs attention.
+**Check your version before cleanup.** In **4 Files**, **Shift+D** previews
+verified uploads on 1.2. On 1.1 it can delete all logs.
+
+## Released firmware and everyday controls
 
 Already paired? Install **[the ADV package](https://github.com/n30nex/durin-wardriver/releases/download/v1.1/durin-cardputer-adv.zip)**
 and leave your working C5 0.4.2 nodes in place.

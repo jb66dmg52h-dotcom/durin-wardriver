@@ -9,7 +9,68 @@ ordering number and a checksum. The ADV verifies each new copy before
 using it. Recovery reads the most recent valid copy and leaves the
 device stopped. A damaged or missing checkpoint can lose recent totals.
 
-**Delete All** on the Files screen leaves these summaries in place.
+## CSV save checks in 1.2
+
+A local CSV is created exclusively. A new row is written at the last
+confirmed end of the file. The ADV checks the write, sync and close
+results. It then opens the file afresh, verifies its length and compares
+the appended bytes. A failed check stops additional local appends to
+that file. The ADV keeps its original name and flags the trip. After
+Stop, **8** can show the failing stage during the same boot. A saved
+summary preserves the warning across a restart.
+
+The separate node journal already checks completion before counting a
+saved row. The first successful row in a local or cluster CSV adds one
+to **FILES**. Check all CSVs belonging to the same trip, excluding two
+headers in each. Verification is a point-in-time filesystem check.
+Back up the card if any warning appears.
+
+## Cleanup in 1.2
+
+Uploads leave the files and receipts on the card. To reclaim space on
+**ADV 1.2**, use **4 Files → Shift+D** while stopped. Wait for indexing to finish.
+The firmware finishes any pending journal recovery first. It then checks
+one file at a time under `/wardrive`. The preview is limited to 96 eligible
+logs or fewer if memory is tight. Browse the names before pressing **Enter**.
+The displayed size is the total log size in KiB, excluding receipts and
+filesystem overhead. **Backspace** cancels the preview or stops further
+removals. Already removed files stay removed. Repeat for another batch.
+
+- A CSV needs a file-bound, matching sent or duplicate receipt. WDG3 must
+  have a valid final outcome or verified history result. A shared legacy
+  marker blocks both files with that stem.
+- An MCL needs a complete WDG3 journal. Every row must parse, the import
+  or duplicate count must cover all rows and the batch count must match.
+  Missing counts, mixed outcomes and legacy MCL receipts keep the file.
+- The ADV rechecks both files against the preview immediately before removal.
+  A changed file stays. It removes the log before its private receipt and
+  stops on an actual removal error. **Receipts left** means the log was
+  removed but a receipt still needs inspection. Back up the card first.
+- Pending, queued, conflicted, rejected, incomplete, malformed and unverified
+  evidence never qualifies for the batch. Local receipts cannot prove a score.
+- **D** reviews one file. **Shift+Enter** intentionally discards it even if
+  it was never uploaded. That file is rechecked against the preview. This
+  action and batch cleanup leave trip summaries intact.
+
+Older builds through 1.1 use **Shift+D** for **Delete All**. Check the
+version before using a shortcut.
+
+## Settings recovery
+
+Settings live in small root files. For each edit the ADV writes and rereads
+a staged copy, retains the previous value under `.bak`, installs and checks
+the replacement, then removes the backup to commit the change. On mount
+a valid backup takes precedence over a replacement whose commit was
+interrupted. A lone temporary file is never trusted. Re-enter the setting
+or check the card. Unresolved settings can open **RESTART REVIEW**.
+
+Each file is handled separately. Back up the card before recovery. A damaged
+filesystem or an interrupted group restore can still require manual work.
+**CONFIG** saves `/ADV_CFG.TXT` including the SSID and display preference.
+It excludes passwords and WDG keys. **FORGET** includes that backup and
+the temporary and recovery copies of each sign-in file. It cannot securely
+erase flash. See [the 1.2 guide](adv-120.md) for the exact controls.
+
 Before sharing a card, check the root for the summary pairs and for
 private settings. Removing a summary does not remove logs or settings.
 See [trip history and safe removal](adv-052.md#how-recovery-works).

@@ -23,6 +23,8 @@ struct AdvNodeDetail {
     uint8_t error;
     uint32_t infoAgeMs;
     cl_boot_info info;
+    uint32_t tripReports, tripSaved; // Local display only, reset at the next Start.
+    uint8_t tripOutcome; // Last local disposition for this trip, zero if none.
 };
 struct AdvNodeUpdateStatus {
     bool active, checking, verifying, inventory;
@@ -32,6 +34,7 @@ struct AdvNodeUpdateStatus {
     uint32_t sent, size;
 };
 void advNodesInit();
+void advNodesBeginTrip(uint32_t drive);
 bool advNodesCheckStorage();
 bool advNodesRestoreConfigBase64(const char *encoded);
 bool advNodesRestoreAuxBase64(const char *encoded);

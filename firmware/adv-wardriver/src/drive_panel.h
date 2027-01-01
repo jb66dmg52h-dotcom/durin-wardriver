@@ -106,7 +106,7 @@ struct View {
     bool bluetooth = false;
     char value[11]{}, fromNodes[11]{}, gps[6]{};
     char other[11]{}, mesh[11]{}, duplicates[11]{}, rows[11]{}, files[11]{};
-    const char *hint = "R start   T check   5 WDG";
+    const char *hint = "R start  T check  5 WDG  Shift+L lock";
     Tone hintTone = Tone::Normal;
 };
 
@@ -152,7 +152,12 @@ struct Motion {
 inline View home(const Status &s, const triplog::Report &r) {
     using triplog::State;
     View v;
-    const auto &t = r.values;
+    // Stop opens the full result on 8. Returning Home after a clean save
+    // previews the next trip. Never hide a warning or a pending save.
+    const bool fresh = !s.recording && r.state == State::Complete &&
+                       !r.values.writeError && !r.historyError && s.sd && !s.sdError;
+    const triplog::Summary zero{};
+    const auto &t = fresh ? zero : r.values;
     if (!s.sd || s.sdError || t.writeError || r.state == State::Unsaved) {
         v.storage = s.sd ? "SD ERR" : "NO SD";
         v.storageTone = Tone::Fault;
@@ -160,7 +165,7 @@ inline View home(const Status &s, const triplog::Report &r) {
         v.storage = "SD ?";
         v.storageTone = Tone::Alert;
     }
-    const bool empty = r.state == State::Empty;
+    const bool empty = fresh || r.state == State::Empty;
     const bool live = s.recording;
     const bool current = live || r.state == State::Finishing;
     const bool bt = current || empty ? s.bluetooth : t.bt && !t.ap;
@@ -195,12 +200,14 @@ inline View home(const Status &s, const triplog::Report &r) {
     if (live) {
         v.state = "RECORDING";
         v.stateTone = Tone::Good;
-        v.hint = "S stop   2 nodes   8 trip";
+        v.hint = "S stop  2 nodes  8 trip  Shift+L lock";
     } else if (s.bluetooth) {
-        v.hint = "BT mode   R start   T check   5 WDG";
+        v.hint = "BT   R start   T check   Shift+L lock";
     }
     const auto outcome = result(r);
-    if (!live && r.state == State::Complete) {
+    if (fresh) {
+        v.hint = "R new trip  8 history   Shift+L lock";
+    } else if (!live && r.state == State::Complete) {
         v.state = outcome.title;
         v.stateTone = outcome.tone;
     }

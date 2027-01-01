@@ -75,9 +75,9 @@ int main(void) {
     assert(ui_grid_move_2x5(1, '/') == 0);
     assert(ui_grid_move_2x5(0, ';') == 8);
     assert(ui_grid_move_2x5(8, '.') == 0);
-    assert(ui_delete_all_requested('d', true, true));
-    assert(!ui_delete_all_requested('d', false, true));
-    assert(!ui_delete_all_requested('d', true, false));
+    assert(ui_cleanup_requested('d', true, true));
+    assert(!ui_cleanup_requested('d', false, true));
+    assert(!ui_cleanup_requested('d', true, false));
     assert(!ui_capture_start_allowed(true));
     assert(ui_capture_start_allowed(false));
     assert(ui_axon_idle_allowed(true, false, false, false));

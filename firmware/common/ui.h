@@ -74,7 +74,7 @@ static inline uint8_t ui_grid_move_2x5(uint8_t selected, char key) {
     return row * 2 + column;
 }
 
-static inline bool ui_delete_all_requested(char key, bool shift, bool storage_ready) {
+static inline bool ui_cleanup_requested(char key, bool shift, bool storage_ready) {
     return key == 'd' && shift && storage_ready;
 }
 

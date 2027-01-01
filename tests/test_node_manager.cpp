@@ -37,11 +37,28 @@ int nvs_get_blob(int, const char *key, void *out, size_t *size) {
 }
 bool config_save(const app_config *) { return false; }
 bool nodeWriterStart() { return true; }
-bool nodeWriterPoll(NodeWrite &) { return false; }
-bool nodeWriterOffer(const NodeWrite &) { assert(false); return false; }
+static std::deque<NodeWrite> completed;
+bool nodeWriterPoll(NodeWrite &job) {
+    if (completed.empty()) return false;
+    job = completed.front();
+    completed.pop_front();
+    return true;
+}
+static bool tripFixture;
+static uint8_t fakeResult = CL_SAVED;
+bool nodeWriterOffer(const NodeWrite &job) {
+    assert(tripFixture && job.node == 5);
+    if (fakeResult == CL_WRITER_FULL) return false;
+    completed.push_back(job);
+    return true;
+}
 bool advLogNode(const cl_observation &) { assert(false); return false; }
-void prepareNodeWrite(NodeWrite &, const cl_observation &, bool) { assert(false); }
-void countNodeWrite(const NodeWrite &) { assert(false); }
+void prepareNodeWrite(NodeWrite &job, const cl_observation &, bool capture) {
+    assert(tripFixture && capture && job.node == 5);
+    job.drive = 14;
+    job.result = fakeResult;
+}
+void countNodeWrite(const NodeWrite &) {}
 
 static uint8_t image[4096];
 static const auto buildId = image + 176;
@@ -55,7 +72,11 @@ int esp_now_send(const uint8_t *mac, const uint8_t *data, size_t size) {
     auto p = peer(mac[5]);
     assert(!memcmp(p.mac, mac, sizeof(p.mac)));
     assert(cl_decode(data, size, p.lmk, peerTag, &m));
-    assert(m.node == p.node && m.cluster == clusterId && m.node != 5);
+    assert(m.node == p.node && m.cluster == clusterId);
+    if (m.node == 5) {
+        assert(tripFixture && !advNodesUpdateStatus().active);
+        assert(m.type == CL_SYNC || m.type == CL_ACK);
+    }
     if (advNodesUpdateStatus().inventory)
         assert(m.type == CL_SYNC && m.ack == (infoCaps | CL_SYNC_INFO_ONLY));
     tx.push_back(m);
@@ -78,7 +99,7 @@ static void inject(cl_msg m, unsigned copies = 1) {
     assert(hostReceive && n);
     esp_now_recv_info_t rx{p.mac, nullptr};
     for (unsigned copy = 0; copy < copies; ++copy) hostReceive(&rx, data, int(n));
-    advNodesService(false);
+    advNodesService(tripFixture);
 }
 static void hello(uint8_t id, uint64_t boot, uint32_t caps = infoCaps) {
     cl_msg m{};
@@ -115,6 +136,85 @@ static AdvNodeDetail row(uint8_t id) {
         if (rows[i].node == id) return rows[i];
     assert(false);
     return {};
+}
+
+// Exercise display accounting independently of C5 maintenance and radio.
+static void auxiliaryCounts() {
+    advNodesBeginTrip(12);
+    NodeWrite w{};
+    w.peer = 3; // N5 follows the three sparse base peers in this fixture.
+    w.node = 5;
+    w.drive = 11;
+    w.result = CL_SAVED;
+    completed.push_back(w);
+    w.drive = 12;
+    w.result = CL_DUPLICATE;
+    completed.push_back(w);
+    w.result = CL_SD_ERROR;
+    completed.push_back(w);
+    advNodesDrainWrites();
+    assert(!row(5).tripSaved);
+    w.result = CL_SAVED;
+    completed.push_back(w);
+    completed.push_back(w);
+    advNodesDrainWrites();
+    assert(row(5).tripSaved == 2 && row(5).firmware == NodeFirmware::Auxiliary);
+    assert(!row(4).tripSaved && !row(3).tripSaved && !row(1).tripSaved);
+    advNodesBeginTrip(13);
+    assert(!row(5).tripSaved && !row(5).tripReports && row(5).saved == 3);
+}
+
+static void auxiliarySession() {
+    // Local fixture for the original eight-byte HELLO and the single-row
+    // delivery envelope. Do not require a C5 boot or health extension.
+    assert(advNodesSet(true));
+    tripFixture = true;
+    advNodesBeginTrip(14);
+    hello(5, 23, 0);
+    auto sync = take(5, CL_SYNC);
+    assert(sync.length == 16 && sync.session && cl_get64(sync.payload) == 23);
+    assert(cl_get64(sync.payload + 8) == 99);
+    assert(row(5).online && !row(5).tripReports && !row(5).hasInfo);
+
+    cl_msg m{};
+    m.type = CL_BATCH;
+    m.boot = 23;
+    m.node = 5;
+    m.session = sync.session;
+    cl_observation sample{};
+    sample.bssid[0] = 2;
+    sample.channel = 1;
+    sample.rssi = -50;
+    m.length = cl_obs_encode(m.payload, &sample, 1);
+    assert(m.length == 48);
+    m.payload[0] = CL_DELIVERY_VERSION;
+    uint32_t attempts = 0;
+    for (auto code : {CL_NO_POSITION, CL_SD_ERROR, CL_DUPLICATE, CL_WRITER_FULL, CL_SAVED}) {
+        fakeResult = code;
+        inject(m);
+        ++attempts;
+        auto response = take(5, CL_ACK);
+        assert(response.length == 2 && response.payload[0] == CL_DELIVERY_VERSION);
+        assert(response.payload[1] == (code == CL_WRITER_FULL ? CL_WRITER_FULL : CL_QUEUED));
+        assert(!row(5).tripSaved && row(5).tripReports == attempts);
+        if (code != CL_WRITER_FULL) {
+            assert(row(5).tripOutcome == CL_QUEUED);
+            advNodesDrainWrites();
+            auto final = take(5, CL_ACK);
+            assert(final.ack == response.ack && final.payload[1] == code);
+        }
+        assert(row(5).tripOutcome == code);
+        assert(row(5).tripSaved == (code == CL_SAVED ? 1u : 0u));
+    }
+    hostMs += 5999;
+    assert(row(5).online);
+    ++hostMs;
+    assert(!row(5).online && row(5).ageMs == 6000 && row(5).tripSaved == 1);
+    advNodesBeginTrip(15);
+    assert(!row(5).tripSaved && !row(5).tripReports && !row(5).tripOutcome);
+    assert(tx.empty() && !advNodeWritesPending());
+    tripFixture = false;
+    advNodesSet(false);
 }
 
 static void inventory() {
@@ -294,9 +394,11 @@ int main() {
     for (unsigned i = 176; i < sizeof(image); ++i) image[i] = uint8_t(i * 13);
     assert(!advNodesUpdateStart(image, sizeof(image), 2)); // Unpaired.
     assert(!advNodesUpdateStart(image, sizeof(image), 5)); // Paired but auxiliary.
+    auxiliaryCounts();
+    auxiliarySession();
     inventory();
     selectedUpdate();
     duplicateEnd();
     updateFailuresAndRepeat();
-    puts("Node manager PASS: passive inventory, targeted OTA, duplicate ACKs, lost END, stale reports, offsets and skip");
+    puts("Node manager PASS: N5 delivery and restart, passive inventory, targeted OTA, duplicate ACKs, lost END, stale reports, offsets and skip");
 }

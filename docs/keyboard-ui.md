@@ -1,6 +1,11 @@
 # Keyboard dashboard
 
-## Cardputer ADV 1.1
+## Cardputer ADV 1.2 review build
+
+[Released 1.1 controls](adv-110.md) differ. On 1.1 **Shift+D** opens Delete All.
+On 1.2 **RESTART REVIEW** can appear before the regular startup panel.
+Use **8** for trip history, **6** for settings, **T** for a storage check or
+**1** to dismiss. Start shortcuts and G0 are blocked during review.
 
 The startup panel shows the mounted card, GPS, battery, nodes and any
 previous trip warning. **T** runs the full storage check. **STORAGE READY**
@@ -10,14 +15,19 @@ leaves the ADV stopped. **1** closes the panel.
 | --- | --- |
 | **1** | Home. **T** checks the card while stopped. |
 | **R** / **S** | Start or stop. **S** opens the trip totals when recording stops. |
-| **2** / **3** | Nodes or GPS details. |
+| **Shift+L** | Lock or unlock Home. Release Shift between presses. Unlock before stopping. |
+| **2** / **3** | Nodes or GPS details. **I** on Nodes checks versions without writing. |
 | **4** | Files. Select a file and press **H** for history. Press **E** to eject when stopped. |
+| **Shift+D** on Files | Preview eligible sent or duplicate files. Arrows browse. **Enter** removes the displayed batch. Backspace cancels or stops further removals. |
+| **D** on Files | Review one log. **Shift+Enter** permanently deletes it even if unsent. |
 | **5** | WDG results. **U** or **Enter** starts an upload. **S** cancels one in progress. |
 | **6** / **7** | Settings or MeshCore. In Settings, **Enter** toggles **TRIP BEEP**. |
+| **DISPLAY** on Settings | **Enter** cycles Day, Dim and Night. |
+| **FORGET** on Settings | **Enter** reviews sign-in removal. **Shift+Enter** confirms. Backspace cancels. |
 | **8** | Trip Stats. **;** and **.** browse saved trips. **Enter** returns home. |
 | **Tab** / **Opt** | Next page or page menu. Check the highlighted action before pressing Enter. |
 
-See the [quick guide](adv-110.md), [ADV manual](../firmware/adv-wardriver/README.md),
+See the [1.2 guide](adv-120.md), [ADV manual](../firmware/adv-wardriver/README.md),
 [node controls](adv-050.md) and [file history](adv-051.md). The first
 keypress wakes a sleeping display.
 

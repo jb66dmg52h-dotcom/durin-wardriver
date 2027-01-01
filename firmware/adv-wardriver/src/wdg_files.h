@@ -106,8 +106,7 @@ struct Candidate {
 struct QueueStats {
     uint32_t csvFiles = 0, meshFiles = 0, headerOnly = 0;
     uint32_t uploaded = 0, skipped = 0, check = 0, review = 0;
-    uint32_t cleaned = 0, cleanupFailed = 0;
-    uint32_t cleanupOverflow = 0, pending = 0, overflow = 0;
+    uint32_t pending = 0, overflow = 0;
 
     // Only unmarked files consume a queue slot. Never truncate an SD path.
     template <size_t N>

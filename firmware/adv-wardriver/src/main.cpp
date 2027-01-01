@@ -21,16 +21,22 @@
 #include <mbedtls/base64.h>
 #include <mbedtls/md.h>
 #include <new>
+#include <memory>
 
 #include "adv_nodes.h"
 #include "node_panel.h"
 #include "display_bands.h"
 #include "adv_keypad.h"
 #include "drive_check.h"
+#include "controls.h"
+#include "device_settings.h"
+#include "settings_store.h"
 #include "drive_panel.h"
 #include "drive_alerts.h"
 #include "trip_archive.h"
 #include "trip_session.h"
+#include "verified_csv.h"
+#include "csv_file.h"
 #include "usb_report.h"
 #include "axon_detector.h"
 #include "config.h"
@@ -38,6 +44,7 @@
 #include "wdg_http.h"
 #include "wdg_history.h"
 #include "wdg_receipt.h"
+#include "safe_cleanup.h"
 #include "wdg_panel.h"
 static uint32_t nodeDrive;
 #include "../../common/node_auto.h"
@@ -95,7 +102,8 @@ HardwareSerial gpsSerial(1);
 I2SClass speakerI2s(I2S_NUM_1);
 bool speakerReady = false;
 
-File logFile;
+bool localLogActive = false;
+verifiedCsv::Error localLogError = verifiedCsv::Error::None;
 String logPath;
 String captureRowBuffer;
 
@@ -113,7 +121,6 @@ uint32_t lastScanStartedMs = 0;
 uint32_t lastScanFinishedMs = 0;
 uint32_t lastBleScanStartedMs = 0;
 uint32_t lastBleScanFinishedMs = 0;
-uint32_t lastLogFlushMs = 0;
 uint32_t lastDiscoLedMs = 0;
 uint32_t lastSerialHelpMs = 0;
 uint32_t lastBatterySampleMs = 0;
@@ -160,7 +167,12 @@ uint32_t checkedFreeMiB;
 bool wardriveStarted = false;
 bool serialDumpLockout = false;
 bool wardriveManualPaused = false;
-bool controlsLocked = false;
+controls::KeyLock keyLock;
+controls::Reset resetCause = controls::Reset::Normal;
+bool showRecovery = false;
+bool settingsRecoveryError = false;
+controls::Prompt forgetPrompt;
+controls::Prompt filePrompt;
 bool uploadRequested = false;
 bool uploadRunning = false;
 bool uploadCancelRequested = false;
@@ -182,7 +194,6 @@ uint32_t totalBtCount = 0;
 uint32_t currentLogObservationCount = 0;
 size_t expectedLogBytes = 0;
 uint32_t dedupeSignatureCount = 0;
-uint32_t logRowsSinceFlush = 0;
 uint32_t duplicateApCount = 0;
 uint32_t duplicateBtCount = 0;
 uint32_t scanStartFailureCount = 0;
@@ -195,8 +206,6 @@ uint32_t activeGpsBaud = GPS_FALLBACK_BAUD;
 uint32_t activeLogFileOrdinal = 0;
 using WdgResult = wdg::Result;
 wdg::Totals uploadTotals;
-uint32_t uploadDeleteCount = 0;
-uint32_t uploadDeleteFailCount = 0;
 int uploadLastHttpStatus = 0;
 uint8_t lastWifiDisconnectReason = 0;
 uint32_t lastWifiDisconnectMs = 0;
@@ -204,9 +213,6 @@ uint8_t firstWifiJoinFailureReason = 0;
 uint32_t firstWifiJoinFailureMs = 0;
 bool sawWifiDisconnect = false;
 bool wifiJoinActive = false;
-bool lockChordActive = false;
-bool lockChordHandled = false;
-uint32_t lockChordPressedMs = 0;
 uint8_t captureChannelPlanIndex = 0;
 uint8_t currentScanChannel = 0;
 uint32_t lastClusterScanEpoch = UINT32_MAX;
@@ -234,6 +240,7 @@ enum LedMode : uint8_t { LED_STATUS, LED_OFF, LED_RAINBOW, LED_MODE_COUNT };
 enum SettingsRow : uint8_t {
     SETTINGS_WIFI,
     SETTINGS_PASSWORD,
+    SETTINGS_DISPLAY,
     SETTINGS_THEME,
     SETTINGS_LED,
     SETTINGS_SAVER,
@@ -242,11 +249,16 @@ enum SettingsRow : uint8_t {
     SETTINGS_TRIP_BEEP,
     SETTINGS_AXON_DETECT,
     SETTINGS_CONFIG,
+    SETTINGS_FORGET,
     SETTINGS_ROW_COUNT
 };
 
 uint8_t uiTheme = 0;
-constexpr uint8_t UI_THEME_COUNT = 5;
+constexpr uint8_t UI_THEME_COUNT = deviceSettings::themeCount;
+static_assert(LED_MODE_COUNT == deviceSettings::ledCount, "Check LED backup values");
+uint8_t displayMode = 0;
+bool backlightPwm = false;
+bool backlightFallback = false;
 LedMode ledMode = LED_RAINBOW;
 uint8_t screenSaverOption = 0;
 bool pickupWakeEnabled = true;
@@ -266,7 +278,7 @@ String settingsNotice;
 
 // Raw track points live only in RAM while a trip is active.
 struct TripTrack {
-    uint32_t startedMs = 0, startAp = 0, lastTrackMs = 0;
+    uint32_t startedMs = 0, lastTrackMs = 0;
     double distanceMeters = 0, lastLatitude = 0, lastLongitude = 0;
     bool hasTrackPoint = false;
 } trip;
@@ -377,15 +389,23 @@ struct HistoryPanel {
 using UploadCandidate = wdg::Candidate;
 using UploadQueueStats = wdg::QueueStats;
 
-enum StorageAction : uint8_t {
-    STORAGE_ACTION_UPLOAD,
-    STORAGE_ACTION_DELETE,
-    STORAGE_ACTION_DELETE_ALL
-};
+enum StorageAction : uint8_t { STORAGE_ACTION_UPLOAD, STORAGE_ACTION_DELETE };
+
+struct Cleanup {
+    enum Step { Idle, Scanning, Preview, Removing, Done } step = Idle;
+    File dir;
+    std::unique_ptr<safeCleanup::Candidate[]> items;
+    controls::Prompt prompt;
+    size_t capacity = 0, count = 0, processed = 0;
+    uint32_t checked = 0, removed = 0, receiptsLeft = 0, failed = 0;
+    uint64_t bytes = 0;
+    bool cancel = false;
+    bool active() const { return step != Idle; }
+    bool working() const { return step == Scanning || step == Removing; }
+} cleanup;
 
 StorageFileItem storageFiles[MAX_STORAGE_FILE_ITEMS];
 UploadCandidate uploadCandidates[MAX_PENDING_UPLOAD_FILES];
-char cleanupPaths[MAX_EMPTY_CLEANUP_FILES][48] = {};
 File storageIndexDir;
 size_t storageFileCount = 0;
 size_t storageSelectedIndex = 0;
@@ -397,7 +417,9 @@ uint32_t storageIndexStartedMs = 0;
 bool storageIndexRunning = false;
 bool storageIndexStartPending = false;
 bool storageListDirty = true;
-bool storageActionMode = false;
+String filePromptPath;
+uint32_t filePromptBytes = 0;
+wdg::FileId filePromptId;
 StorageAction storageAction = STORAGE_ACTION_UPLOAD;
 String storageNotice = "";
 uint32_t storageNoticeMs = 0;
@@ -525,6 +547,7 @@ void initStorage();
 void feedGps();
 drive::Check checkDrive(bool preview);
 void startWardrive();
+void serviceTrip();
 void stopWardrive(bool manual);
 LogStats readLogStats();
 void printSdLogSummary();
@@ -548,19 +571,22 @@ void verifyUploadHistory();
 void loadStorageFileList(bool force = false);
 void serviceStorageFileIndex();
 void moveStorageSelection(int delta);
-void toggleStorageAction();
-void confirmStorageAction();
+void askFileAction(StorageAction action);
+void handleFilePrompt(char key);
+bool maintenanceReady();
+void beginCleanup();
+void handleCleanupKey(char key);
+void serviceCleanup();
+void drawCleanup();
 void uploadSelectedStorageFile();
 void deleteSelectedStorageFile();
-void deleteAllStorageFiles();
-size_t collectPendingWdgFiles(UploadQueueStats &stats, bool cleanupUploaded = false);
+size_t collectPendingWdgFiles(UploadQueueStats &stats);
 void printUploadQueueSummary();
 void prepareForUpload();
 WdgResult uploadCsvToWdg(const String &csvPath, const String &apiKey);
 WdgResult uploadMeshToWdg(const String &meshPath, const String &apiKey);
 void setDisplayAwake(bool awake);
 void finalizeActiveLogFile();
-void flushLogIfDue(bool force = false);
 void stopCaptureScan();
 void initWifiScanner();
 void initBleScanner();
@@ -577,6 +603,9 @@ void serviceAxonDetector();
 void printBleStatus();
 bool writeBleObservation(BLEAdvertisedDevice &device, const String &mac);
 void loadUiSettings();
+void clearSettingsCache();
+void recoverSettings();
+void handleForget(char key);
 void applyTheme();
 void serviceScreenSaver();
 bool handleSettingsKey(char key);
@@ -925,7 +954,7 @@ void updateDiscoLed() {
     }
 
     lastDiscoLedMs = now;
-    if (ledMode == LED_OFF) {
+    if (displayMode || ledMode == LED_OFF) {
         setRgb(0, 0, 0);
     } else if (ledMode == LED_STATUS) {
         if (sdWriteError || (wardriveStarted && tripWarning == driveAlerts::Warning::Storage))
@@ -950,7 +979,25 @@ void setupBacklight() {
 }
 
 void writeBacklight(uint8_t brightness) {
+    // GPIO38 also powers the RGB indicator. Blank the LED first, retain
+    // its saved mode and restore it only after returning to steady power.
+    if (brightness && brightness < 255) {
+        setRgb(0, 0, 0);
+        // Match the ADV backlight frequency used by M5GFX.
+        if (!backlightPwm) backlightPwm = ledcAttach(PIN_LCD_BL, 256, 8);
+        if (backlightPwm && ledcWrite(PIN_LCD_BL, brightness)) {
+            backlightFallback = false;
+            return;
+        }
+    }
+    if (backlightPwm) {
+        ledcDetach(PIN_LCD_BL);
+        backlightPwm = false;
+        lastRgb = UINT32_MAX;
+    }
+    pinMode(PIN_LCD_BL, OUTPUT);
     digitalWrite(PIN_LCD_BL, brightness ? HIGH : LOW);
+    backlightFallback = brightness && brightness < 255;
 }
 
 bool readImu(float &ax, float &ay, float &az, float &gx, float &gy, float &gz) {
@@ -985,7 +1032,7 @@ void setDisplayAwake(bool awake) {
             lastRgb = UINT32_MAX;
             displayBands.invalidate();
         }
-        writeBacklight(DISPLAY_BRIGHTNESS);
+        writeBacklight(controls::brightness(displayMode));
         displaySleeping = false;
         sleepAccelValid = false;
         pickupMotionMs = pickupPoseMs = 0;
@@ -1094,9 +1141,14 @@ void serviceG0Button() {
         return;
 
     lastUserInputMs = now;
-    if (displaySleeping)
+    if (displaySleeping) {
         setDisplayAwake(true);
-    if (advNodesUpdateStatus().active || confirmNodeUpdate) return;
+        refreshUi(true);
+        return;
+    }
+    if (keyLock.locked || keyLock.latched || showRecovery || forgetPrompt.open || filePrompt.open ||
+        cleanup.active() || pageMenuOpen || settingsEditing || meshEditing ||
+        advNodesUpdateStatus().active || confirmNodeUpdate) return;
     if (ui_go_starts_wardrive(gpsHasFreshFix(), wardriveStarted)) {
         startWardrive();
     } else {
@@ -1158,6 +1210,8 @@ void setScreen(UiScreen screen) {
         return;
     }
     showDriveCheck = false;
+    showRecovery = false;
+    filePrompt.cancel();
     historyPanel.open = false;
     trips.newest();
     confirmNodeUpdate = showNodeDetail = false;
@@ -1170,6 +1224,7 @@ void setScreen(UiScreen screen) {
         storageListDirty = true;
     }
     if (activeScreen == SCREEN_SETTINGS && screen != SCREEN_SETTINGS) {
+        forgetPrompt.cancel();
         settingsEditing = false;
         settingsEditValue = "";
     }
@@ -1181,7 +1236,7 @@ void setScreen(UiScreen screen) {
     activeScreen = screen;
     invalidateUi();
     if (activeScreen == SCREEN_STORAGE) {
-        storageActionMode = false;
+        filePrompt.cancel();
     } else if (activeScreen == SCREEN_SETTINGS) {
         loadUiSettings();
     }
@@ -1211,6 +1266,7 @@ void ejectStorage() {
     storageIndexRunning = storageIndexStartPending = false;
     SD.end();
     sdReady = false;
+    clearSettingsCache();
     trips.ejected();
     setStorageNotice(trips.summaryWriteFailed() ? "SAFE TO REMOVE SD / 8 COPY TOTALS" :
                                                  "SAFE TO REMOVE SD");
@@ -1227,7 +1283,7 @@ bool nodeMaintenanceAllowed() {
     if (wardriveStarted) nodeMessage("STOP FIRST WITH S");
     else if (uploadRequested || uploadRunning || uploadMode || advNodesUpdateStatus().active)
         nodeMessage("BUSY / TRY AGAIN");
-    else if (advNodeWritesPending()) nodeMessage("FINISHING WRITES / RETRY");
+    else if (trips.finishing() || advNodeWritesPending()) nodeMessage("FINISHING WRITES / RETRY");
     else if (!advNodesStatus().configured) nodeMessage("NO BASE NODES PAIRED");
     else if (!advNodeImageVersion(nodeC5Bin, nodeC5BinEnd - nodeC5Bin))
         nodeMessage("INVALID C5 IMAGE");
@@ -1323,13 +1379,19 @@ void serviceButtons() {
                             keyboardRead, keyboardRegister);
     if (event < 0) {
         keyboardShiftPressed = false;
-        if (storageActionMode) setStorageNotice("KEY ERROR / CANCELLED");
-        storageActionMode = confirmNodeUpdate = false;
+        keyLock.releaseShift();
+        if (filePrompt.open) setStorageNotice("KEY ERROR / CANCELLED");
+        if (forgetPrompt.open) settingsNotice = "KEY ERROR / CANCELLED";
+        filePrompt.cancel();
+        forgetPrompt.cancel();
+        if (cleanup.active()) handleCleanupKey('\b');
+        confirmNodeUpdate = false;
     }
     if (event <= 0)
         return;
     if (ui_key_is_shift(event)) {
         keyboardShiftPressed = (event & 0x80) != 0;
+        if (!keyboardShiftPressed) keyLock.releaseShift();
         if (keyboardShiftPressed) {
             lastUserInputMs = millis();
             if (displaySleeping) {
@@ -1348,8 +1410,15 @@ void serviceButtons() {
             refreshUi(true);
             return;
         }
-        if (uploadRunning || advNodesUpdateStatus().active)
+        if (uploadRunning || advNodesUpdateStatus().active || keyLock.locked ||
+            keyLock.latched || showRecovery) return;
+        if (cleanup.active() || forgetPrompt.open || filePrompt.open) {
+            if (cleanup.active()) handleCleanupKey('\b');
+            else if (forgetPrompt.open) handleForget('\b');
+            else handleFilePrompt('\b');
+            refreshUi(true);
             return;
+        }
         confirmNodeUpdate = false;
         pageMenuOpen = !pageMenuOpen;
         if (pageMenuOpen) {
@@ -1376,8 +1445,29 @@ void serviceButtons() {
             uploadCancelRequested = true;
         return;
     }
-    if (advNodesUpdateStatus().active)
+    if (advNodesUpdateStatus().active) return;
+    if (showRecovery) {
+        if (key != '8' && key != '1' && key != 't' && key != '6' && key != '\b' &&
+            key != 96 && key != '\r') return;
+        showRecovery = showDriveCheck = false;
+        if (key == '8') setScreen(SCREEN_TRIP_STATS);
+        else if (key == '6') setScreen(SCREEN_SETTINGS);
+        else if (key == 't') checkDrive(true);
+        refreshUi(true);
         return;
+    }
+    if (keyLock.consume(key, keyboardShiftPressed, !pageMenuOpen && activeScreen == SCREEN_DASHBOARD)) {
+        showDriveCheck = false;
+        refreshUi(true);
+        return;
+    }
+    if (cleanup.active() || forgetPrompt.open || filePrompt.open) {
+        if (cleanup.active()) handleCleanupKey(key);
+        else if (forgetPrompt.open) handleForget(key);
+        else handleFilePrompt(key);
+        refreshUi(true);
+        return;
+    }
     if (pageMenuOpen) {
         if (key == ',' || key == ';' || key == '.' || key == '/') {
             pageMenuSelection = ui_grid_move_2x5(pageMenuSelection, key);
@@ -1513,7 +1603,7 @@ void serviceButtons() {
     } else if (key == '\t')
         nextScreen();
     else if (key == '\b' || key == 96) {
-        storageActionMode = false;
+        filePrompt.cancel();
         showDriveCheck = false;
         setScreen(SCREEN_DASHBOARD);
     } else if (key == 'p' || key == ' ') {
@@ -1538,28 +1628,21 @@ void serviceButtons() {
         ejectStorage();
     else if (activeScreen == SCREEN_STORAGE) {
         if (key == 'h') {
-            storageActionMode = false;
+            filePrompt.cancel();
             openUploadHistory();
         } else if (key == ';' || key == ',') {
-            storageActionMode = false;
+            filePrompt.cancel();
             moveStorageSelection(-1);
         } else if (key == '.' || key == '/') {
-            storageActionMode = false;
+            filePrompt.cancel();
             moveStorageSelection(1);
-        } else if (ui_delete_all_requested(key, keyboardShiftPressed, sdReady)) {
-            storageActionMode = true;
-            storageAction = STORAGE_ACTION_DELETE_ALL;
-            setStorageNotice("ENTER DELETE ALL / TAB CANCEL");
-        } else if (key == 'd' && storageFileCount) {
-            storageActionMode = true;
-            storageAction = STORAGE_ACTION_DELETE;
-            setStorageNotice("ENTER DELETE / TAB CANCEL");
-        } else if (key == 'u' && storageFileCount) {
-            storageActionMode = true;
-            storageAction = STORAGE_ACTION_UPLOAD;
-            setStorageNotice("ENTER UPLOAD / TAB CANCEL");
-        } else if (key == '\r' && storageActionMode)
-            confirmStorageAction();
+        } else if (ui_cleanup_requested(key, keyboardShiftPressed, sdReady)) {
+            beginCleanup();
+        } else if (key == 'd' && !keyboardShiftPressed) {
+            askFileAction(STORAGE_ACTION_DELETE);
+        } else if (key == 'u') {
+            askFileAction(STORAGE_ACTION_UPLOAD);
+        }
     } else if (ui_upload_all_action(activeScreen, key)) {
         uploadRequested = true;
     }
@@ -1675,6 +1758,21 @@ void drawNodePanel(const AdvNodesStatus &nodes, const AdvNodeUpdateStatus &nodeU
     if (selectedNodeRow >= count) selectedNodeRow = 0;
     const auto &d = details[selectedNodeRow];
     bool notice = nodeNotice && millis() - nodeNoticeMs < 5000;
+    const char *guide = nodePanel::guide(d, wardriveStarted, nodeUpdate.active, nodes.enabled);
+    if (showNodeDetail && d.node > CL_NODES) {
+        advText(5, 22, String("N5 AUX / ") + nodePanel::link(d, nodes.enabled),
+                d.online ? COLOR_CYAN : COLOR_ORANGE, 2);
+        advText(5, 43, !nodes.enabled ? String("Link off") :
+                d.ageMs == UINT32_MAX ? String("No contact since link started") :
+                String("Last contact ") + d.ageMs / 1000 + "s ago", COLOR_WHITE);
+        advText(5, 57, String("Trip reports ") + d.tripReports, COLOR_WHITE);
+        advText(5, 70, String("Trip rows saved ") + d.tripSaved, COLOR_CYAN);
+        advText(5, 84, nodePanel::lastResult(d),
+                d.tripOutcome == CL_SD_ERROR ? COLOR_RED : COLOR_TEXT_WARM);
+        advText(5, 99, notice ? nodeNotice : guide, COLOR_ORANGE);
+        advText(5, 121, "BACK list   Arrows choose node", COLOR_CYAN);
+        return;
+    }
     if (showNodeDetail) {
         char line[39];
         advText(5, 22, String("NODE ") + d.node + "  " + nodePanel::state(d.firmware),
@@ -1689,28 +1787,26 @@ void drawNodePanel(const AdvNodesStatus &nodes, const AdvNodeUpdateStatus &nodeU
                      (unsigned long)(d.info.free_heap / 1024), (unsigned long)(d.info.min_heap / 1024));
             advText(5, 67, line, COLOR_WHITE);
         } else {
-            advText(5, 44, d.node > CL_NODES ? "Auxiliary peer / status only" :
-                    d.firmware == NodeFirmware::Legacy ? "Older C5 / no read-only report" :
+            advText(5, 44, d.firmware == NodeFirmware::Legacy ? "Older C5 / no read-only report" :
                     "No firmware snapshot", COLOR_WHITE);
-            advText(5, 60, d.node > CL_NODES ? "Excluded from C5 updates" :
-                    "I inventory   C5 0.4.2+ for details", COLOR_TEXT_MUTED);
+            advText(5, 60, "I inventory   C5 0.4.2+ for details", COLOR_TEXT_MUTED);
         }
         if (d.hasHealth) {
             snprintf(line, sizeof(line), "Drops %lu  TX errors %lu",
                      (unsigned long)d.queueDrops, (unsigned long)d.sendErrors);
             advText(5, 81, line, nodePanel::warning(d) ? COLOR_ORANGE : COLOR_WHITE);
         } else advText(5, 81, "No delivery health sample yet", COLOR_TEXT_MUTED);
-        snprintf(line, sizeof(line), "Saved %lu  NACK %lu", (unsigned long)d.saved, (unsigned long)d.nacks);
+        snprintf(line, sizeof(line), "Trip in %lu  OK %lu", (unsigned long)d.tripReports, (unsigned long)d.tripSaved);
         advText(5, 93, line, COLOR_WHITE);
         String hint = d.error ? String("OTA error E") + d.error :
                       d.online ? String("Link ") + d.rssi + " dBm" :
                       nodes.enabled ? String("Waiting for node") : String("Link idle / last snapshot");
         advText(5, 106, notice ? String(nodeNotice) : hint, notice || d.error ? COLOR_ORANGE : COLOR_TEXT_MUTED);
-        advText(5, 121, "BACK list   ; . select   U update", COLOR_CYAN);
+        advText(5, 121, guide, COLOR_CYAN);
         return;
     }
 
-    advText(5, 20, " ID   LINK  FIRMWARE   BUILD    ERR", COLOR_TEXT_MUTED);
+    advText(5, 20, " ID LINK      SAVED FIRMWARE  BUILD", COLOR_TEXT_MUTED);
     for (uint8_t i = 0; i < count; i++) {
         const auto &r = details[i];
         int y = 33 + i * 12;
@@ -1718,8 +1814,11 @@ void drawNodePanel(const AdvNodesStatus &nodes, const AdvNodeUpdateStatus &nodeU
         if (selected) gfx->fillRect(1, y - 2, 238, 12, COLOR_BLUE);
         char line[39];
         nodePanel::row(line, r, selected, nodes.enabled);
-        advText(5, y, line, nodePanel::warning(r) ? COLOR_ORANGE :
-                selected ? COLOR_WHITE : r.online ? COLOR_CYAN : COLOR_TEXT_WARM);
+        // Lifetime transport counters stay in Details. Keep the selection
+        // readable even in the bright green theme or after many retries.
+        const bool offline = nodes.enabled && !r.online && r.ageMs != UINT32_MAX;
+        advText(5, y, line, selected ? COLOR_WHITE : offline || r.error ? COLOR_ORANGE :
+                r.online ? COLOR_CYAN : COLOR_TEXT_WARM);
     }
     String result;
     bool warn = false;
@@ -1741,10 +1840,11 @@ void drawNodePanel(const AdvNodesStatus &nodes, const AdvNodeUpdateStatus &nodeU
     advText(5, 95, result, warn ? COLOR_ORANGE : COLOR_CYAN);
     if (!nodes.writerReady || !nodes.inboxReady)
         advText(5, 109, "NODE STORAGE OFF / T on dashboard", COLOR_ORANGE);
-    else advText(5, 109, nodeAutoState.suppressed ? "; . select  ENTER details  C enable" :
-                 "; . select  ENTER details  C link", COLOR_TEXT_MUTED);
-    advText(5, 122, wardriveStarted ? "S stop before inventory or updates" :
-            "I inventory   U one   A all base", COLOR_WHITE);
+    else advText(5, 109, guide, nodePanel::warning(d) ? COLOR_ORANGE : COLOR_CYAN);
+    advText(5, 122, wardriveStarted ? "Arrows choose   ENTER details" :
+            nodeUpdate.active ? "Version check only / no writes" :
+            d.node > CL_NODES ? "Arrows choose   ENTER details" :
+            "Arrows  ENTER info  I check  A group", COLOR_WHITE);
 }
 
 void drawUploadHistory() {
@@ -1788,7 +1888,7 @@ void drawHome(const AdvNodesStatus &nodes) {
         nodes.enabled, bool(nodeAutoState.suppressed), bool(nodeAutoState.probing),
         nodes.writerReady && nodes.inboxReady, nodes.online, nodes.configured
     };
-    // Home always shows the current or newest trip, even when browsing older entries on 8.
+    // History selection on 8 never changes the current trip on Home.
     const auto report = trips.report(tripSample(), true);
     const auto view = drivePanel::home(status, report);
     advText(111, 5, view.nodes, driveTone(view.nodeTone));
@@ -1810,7 +1910,8 @@ void drawHome(const AdvNodesStatus &nodes) {
 
     // All moving pixels are in strip 9 (y 81..89). Low-memory direct
     // drawing, faults and stopped trips use the same static divider.
-    const bool animate = uiCanvas && status.recording && view.stateTone == drivePanel::Tone::Good;
+    const bool animate = uiCanvas && displayMode != 2 && status.recording &&
+                         view.stateTone == drivePanel::Tone::Good;
     const auto motion = dashboardMotion.frame(lastUiMs, report.values.rows, animate);
     gfx->fillRect(10, 85, 90, 1, COLOR_DARK_GRAY);
     if (animate) {
@@ -1840,7 +1941,16 @@ void drawHome(const AdvNodesStatus &nodes) {
         advText(235 - 6 * int(strlen(values[i])), y, values[i], colors[i]);
     }
     const bool warn = status.recording && view.hintTone != drivePanel::Tone::Fault && !report.historyError;
-    if (warn && tripWarning == driveAlerts::Warning::Battery)
+    if (keyLock.locked) {
+        const bool low = warn && tripWarning == driveAlerts::Warning::Battery;
+        const bool missing = warn && tripWarning == driveAlerts::Warning::Nodes;
+        const char *hint = view.hintTone == drivePanel::Tone::Fault ? "Check SD   Shift+L unlock" :
+                           low ? "Low battery   Shift+L unlock" :
+                           missing ? "Node offline   Shift+L unlock" :
+                           status.recording && !status.gps ? "GPS waiting   Shift+L unlock" :
+                           "Keys locked   Shift+L unlock";
+        advText(5, 121, hint, COLOR_ORANGE);
+    } else if (warn && tripWarning == driveAlerts::Warning::Battery)
         advText(5, 121, "Low battery   Connect power   S stop", COLOR_ORANGE);
     else if (warn && tripWarning == driveAlerts::Warning::Nodes)
         advText(5, 121, "Node offline   2 nodes   S stop", COLOR_ORANGE);
@@ -1913,7 +2023,10 @@ void drawTripStats() {
     advText(5, 91, String(elapsed) + "  " + String(s.meters / 1000.0, 2) + " km", COLOR_WHITE);
     advText(184, 91, s.rows ? String("GPS ") + triplog::gpsPercent(s) + "%" : String("GPS --"), COLOR_CYAN);
     const bool browse = !live && !finishing && report.count > 1;
-    advText(5, 105, result.detail, driveTone(result.tone));
+    const bool csvFault = report.slot == 1 && s.writeError && report.state != State::Unsaved &&
+                          localLogError != verifiedCsv::Error::None;
+    advText(5, 105, csvFault ? String(verifiedCsv::hint(localLogError)) + "   Check files" :
+                              String(result.detail), driveTone(result.tone));
     advText(5, 120, live ? "S stop   ENTER home" :
             finishing ? "Wait before powering off" :
             browse ? "; older  . newer  4 files  ENTER home" :
@@ -1924,7 +2037,8 @@ void drawTripStats() {
 void refreshUi(bool force) {
     if (displaySleeping)
         return;
-    const bool moving = uiCanvas && wardriveStarted && !pageMenuOpen && activeScreen == SCREEN_DASHBOARD;
+    const bool moving = uiCanvas && displayMode != 2 && wardriveStarted && !pageMenuOpen &&
+                        activeScreen == SCREEN_DASHBOARD;
     if (!force && millis() - lastUiMs < (moving ? DASHBOARD_ANIMATION_MS : UI_REFRESH_MS))
         return;
     lastUiMs = millis();
@@ -1937,11 +2051,15 @@ void refreshUi(bool force) {
     const char *titles[] = {"HOME", "NODES", "GPS", "FILES", "WDG",
                             "SETTINGS", "MESHCORE", "TRIP STATS", "MODES", "AXON"};
     if (!pageMenuOpen && activeScreen == SCREEN_DASHBOARD) {
-        advText(5, 5, ADV_LABEL, COLOR_CYAN);
+        advText(5, 5, keyLock.locked ? "LOCKED  Shift+L" : ADV_LABEL,
+                keyLock.locked ? COLOR_ORANGE : COLOR_CYAN);
     } else {
         advText(5, 5, String(PROJECT_NAME) + " / " + (pageMenuOpen ? "PAGES" : titles[activeScreen]), COLOR_CYAN);
     }
     if (!pageMenuOpen) {
+        if (activeScreen == SCREEN_SETTINGS) {
+            advText(159, 5, String(settingsSelection + 1) + "/" + SETTINGS_ROW_COUNT, COLOR_TEXT_WARM);
+        }
         if (activeScreen == SCREEN_NODES) {
             const String link = nodes.enabled ? String(nodes.online) + "/" + nodes.configured + " ONLINE" :
                                 String(nodes.configured) + " PAIRED";
@@ -1990,6 +2108,28 @@ void refreshUi(bool force) {
         }
         advText(5, 126, hint, COLOR_WHITE);
         advText(180, 126, "OPT close", COLOR_TEXT_MUTED);
+    } else if (activeScreen == SCREEN_DASHBOARD && showRecovery) {
+        const auto report = trips.report(tripSample(), true);
+        const bool interrupted = report.state == triplog::State::Interrupted;
+        advText(5, 21, "RESTART REVIEW", COLOR_ORANGE, 2);
+        advText(5, 42, resetCause == controls::Reset::Normal && settingsRecoveryError ?
+                "Settings need review" : controls::resetHint(resetCause), COLOR_WHITE);
+        advText(5, 57, !sdReady ? "No SD / insert card then check" :
+                interrupted ? "Interrupted / last saved checkpoint" :
+                report.historyError ? "Trip history incomplete" :
+                report.count ? "Previous saved trip / may be older" :
+                               "No saved trip found", COLOR_CYAN);
+        if (sdReady && report.count) {
+            const auto &s = report.values;
+            advText(5, 71, String(s.rows) + " CSV rows   " + s.seconds + " sec", COLOR_WHITE);
+        }
+        advText(5, 86, interrupted ? "Recent rows may be missing." :
+                report.historyError ? "Check SD and copy files before use." :
+                                      "Recording stopped.", COLOR_ORANGE);
+        advText(5, 101, settingsRecoveryError ? "6 settings / check SD copies" :
+                interrupted && report.historyError ? "History error / back up the card" :
+                "Review files before starting again.", COLOR_TEXT_WARM);
+        advText(5, 120, "8 trip   T check SD   1 Home", COLOR_CYAN);
     } else if (activeScreen == SCREEN_DASHBOARD && showDriveCheck && !wardriveStarted) {
         const auto view = drivePanel::check(lastCheck, bootCheck, trips.report(tripSample(), true));
         advText(5, 21, view.title, driveTone(view.tone), 2);
@@ -2044,6 +2184,16 @@ void refreshUi(bool force) {
         advText(5, 83, stamp);
         advText(5, 99, String("UART ") + activeGpsBaud + " RX15");
         advText(5, 118, String("Checksum errors ") + gps.failedChecksum(), COLOR_TEXT_MUTED);
+    } else if (activeScreen == SCREEN_STORAGE && cleanup.active()) {
+        drawCleanup();
+    } else if (activeScreen == SCREEN_STORAGE && filePrompt.open) {
+        const bool deleting = storageAction == STORAGE_ACTION_DELETE;
+        advText(5, 23, deleting ? "DELETE THIS LOG?" : "UPLOAD THIS LOG?", COLOR_ORANGE, 2);
+        advText(5, 48, fileNameFromPath(filePromptPath).substring(0, 38), COLOR_WHITE);
+        advText(5, 63, String(filePromptBytes) + " bytes", COLOR_CYAN);
+        advText(5, 82, deleting ? "Even if it was never uploaded." : "Send this file to WDG.", COLOR_ORANGE);
+        advText(5, 96, deleting ? "Permanent / no undo" : "Other files stay queued.", COLOR_TEXT_WARM);
+        advText(5, 120, deleting ? "Shift+ENTER delete   BACK cancel" : "ENTER upload   BACK cancel", COLOR_WHITE);
     } else if (activeScreen == SCREEN_STORAGE && historyPanel.open) {
         drawUploadHistory();
     } else if (activeScreen == SCREEN_STORAGE) {
@@ -2068,15 +2218,24 @@ void refreshUi(bool force) {
         }
         advText(5, 98, storageNotice.substring(0, 38), COLOR_ORANGE);
         advText(5, 112, "ARROWS browse H history U send D del", COLOR_TEXT_MUTED);
-        advText(5, 125, "SHIFT+D all E eject ENTER confirm", COLOR_TEXT_MUTED);
+        advText(5, 125, "Shift+D clean sent files   E eject", COLOR_TEXT_MUTED);
     } else if (activeScreen == SCREEN_UPLOADS) {
         drawWdg();
+    } else if (activeScreen == SCREEN_SETTINGS && forgetPrompt.open) {
+        advText(5, 23, "FORGET SIGN-IN?", COLOR_ORANGE, 2);
+        advText(5, 46, "Remove Wi-Fi name, password,", COLOR_WHITE);
+        advText(5, 59, "WDG key and SD settings backup.", COLOR_WHITE);
+        advText(5, 78, "Keep logs, preferences and pairing.", COLOR_CYAN);
+        advText(5, 94, "File removal only / no secure wipe", COLOR_TEXT_WARM);
+        advText(5, 120, "Shift+ENTER remove   BACK cancel", COLOR_ORANGE);
     } else if (activeScreen == SCREEN_SETTINGS) {
-        const char *labels[] = {"WIFI",        "PASSWORD",  "THEME",       "LED",   "SAVER",
-                                "PICKUP WAKE", "MESH BEEP", "TRIP BEEP", "AXON DETECT", "CONFIG"};
+        const char *labels[] = {"WIFI", "PASSWORD", "DISPLAY", "THEME", "LED", "SAVER",
+                                "PICKUP WAKE", "MESH BEEP", "TRIP BEEP", "AXON DETECT",
+                                "CONFIG", "FORGET"};
         static_assert(sizeof(labels) / sizeof(labels[0]) == SETTINGS_ROW_COUNT, "Missing setting label");
-        for (uint8_t i = 0; i < SETTINGS_ROW_COUNT; ++i) {
-            int y = 18 + i * 9;
+        const uint8_t first = controls::firstRow(settingsSelection);
+        for (uint8_t i = first; i < SETTINGS_ROW_COUNT && i < first + controls::visibleRows; ++i) {
+            int y = 18 + (i - first) * 9;
             if (i == settingsSelection)
                 gfx->fillRect(2, y, 236, 9, COLOR_BLUE);
             advText(5, y + 1, labels[i], i == settingsSelection ? COLOR_WHITE : COLOR_TEXT_MUTED);
@@ -2096,10 +2255,12 @@ void refreshUi(bool force) {
                     value += '_';
                 if (!length)
                     value = settingsEditing && i == settingsSelection ? "_" : "(OPEN)";
-            } else if (i == SETTINGS_THEME)
+            } else if (i == SETTINGS_DISPLAY)
+                value = String(controls::displayName(displayMode)) + (backlightFallback ? " / PWM OFF" : "");
+            else if (i == SETTINGS_THEME)
                 value = themeName();
             else if (i == SETTINGS_LED)
-                value = ledModeName();
+                value = String(ledModeName()) + (displayMode ? " / PAUSED" : "");
             else if (i == SETTINGS_SAVER)
                 value = screenSaverName();
             else if (i == SETTINGS_PICKUP_WAKE)
@@ -2111,13 +2272,16 @@ void refreshUi(bool force) {
             else if (i == SETTINGS_AXON_DETECT)
                 value = axonDetectionEnabled ? "ON" : "OFF";
             else
-                value = "SAVE / SHIFT LOAD";
+                value = i == SETTINGS_CONFIG ? "SAVE / SHIFT LOAD" : "WI-FI + WDG + BACKUP";
             // Keep the cursor visible when editing a long Wi-Fi name.
             const bool tail = settingsEditing && i == settingsSelection && value.length() > 27;
             advText(72, y + 1, tail ? value.substring(value.length() - 27) : value.substring(0, 27),
                     i == settingsSelection ? COLOR_CYAN : COLOR_WHITE);
         }
-        advText(5, 112, settingsNotice.substring(0, 38), COLOR_ORANGE);
+        advText(5, 112, settingsNotice.length() ? settingsNotice.substring(0, 38) :
+                settingsSelection == SETTINGS_DISPLAY ? String("Day / Dim / Night (less motion)") :
+                settingsSelection == SETTINGS_FORGET ? String("Review what will be removed") :
+                String("Scroll for backup and sign-in reset"), COLOR_ORANGE);
         advText(5, 125,
                 settingsEditing ? "SHIFT works  ENTER save  ` cancel"
                                 : "ARROWS choose  ENTER action",
@@ -2236,6 +2400,35 @@ void refreshUi(bool force) {
     if (elapsed > hardwareStats.maxPresentUs) hardwareStats.maxPresentUs = elapsed;
 }
 
+bool appendLocalCsv(const char *data, size_t size) {
+    if (localLogError != verifiedCsv::Error::None) return false;
+    char path[48];
+    int n = snprintf(path, sizeof(path), "/sd%s", logPath.c_str());
+    if (!sdReady || n <= 3 || n >= int(sizeof(path))) {
+        localLogError = verifiedCsv::Error::Open;
+    } else {
+        sdWriteBusy = true;
+        uint32_t started = micros();
+        verifiedCsv::FileIO io;
+        localLogError = verifiedCsv::append(io, path, expectedLogBytes, data, size);
+        uint32_t elapsed = micros() - started;
+        ++hardwareStats.flushes;
+        if (elapsed > hardwareStats.maxFlushUs) hardwareStats.maxFlushUs = elapsed;
+        sdWriteBusy = false;
+    }
+    if (localLogError == verifiedCsv::Error::None) return true;
+    // Freeze this file on ambiguous I/O. Reopening and appending again could
+    // duplicate a write or continue after a torn line. Keep the original name.
+    sdWriteError = true;
+    trips.writeFailed();
+    cachedLogStatsValid = false;
+    invalidateStorageList();
+    Serial.printf("CSV_VERIFY error=%u confirmed_rows=%lu confirmed_bytes=%u\n",
+                  unsigned(localLogError), (unsigned long)currentLogObservationCount,
+                  unsigned(expectedLogBytes));
+    return false;
+}
+
 bool openLogFile() {
     if (!SD.exists("/wardrive")) {
         SD.mkdir("/wardrive");
@@ -2247,40 +2440,23 @@ bool openLogFile() {
         char path[24];
         snprintf(path, sizeof(path), "/wardrive/WD_%03d.CSV", i);
         if (!SD.exists(path)) {
-            logFile = SD.open(path, FILE_WRITE);
-            if (!logFile) {
-                return false;
-            }
-
             logPath = path;
+            if (logPath != path) return false;
             activeLogFileOrdinal = (i + 1) % 1000;
             activeLogCaptureMode = captureMode;
             currentLogObservationCount = 0;
             resetCaptureDedupe();
-            sdWriteBusy = true;
-            static constexpr char meta[] =
+            static constexpr char header[] =
                 "WigleWifi-1.6,appRelease=ADVWardriver,model=M5Stack Cardputer "
                 "ADV,release=0.1,device=ADVWardriver,display=ST7789,board=ESP32-S3,"
-                "brand=M5Stack,star=Sol,body=3,subBody=0\r\n";
-            static constexpr char columns[] =
+                "brand=M5Stack,star=Sol,body=3,subBody=0\r\n"
                 "MAC,SSID,AuthMode,FirstSeen,Channel,Frequency,RSSI,CurrentLatitude,"
                 "CurrentLongitude,AltitudeMeters,AccuracyMeters,RCOIs,MfgrId,Type\r\n";
-            // Count the exact header bytes, including the two CRLF pairs.
-            expectedLogBytes = (sizeof(meta) - 1) + (sizeof(columns) - 1);
-            const bool ok = logFile.print(meta) == sizeof(meta) - 1 &&
-                            logFile.print(columns) == sizeof(columns) - 1;
-            logFile.flush();
-            sdWriteBusy = false;
-            sdWriteError = !ok;
-            logRowsSinceFlush = 0;
-            lastLogFlushMs = millis();
+            expectedLogBytes = 0;
+            localLogActive = appendLocalCsv(header, sizeof(header) - 1);
             cachedLogStatsValid = false;
             invalidateStorageList();
-            if (!ok) {
-                logFile.close();
-                return false;
-            }
-            return true;
+            return localLogActive;
         }
         if ((attempt & 0x0F) == 0x0F) {
             feedGps();
@@ -2293,7 +2469,8 @@ bool openLogFile() {
 }
 
 bool ensureLogFile() {
-    if (logFile) {
+    if (sdWriteError || localLogError != verifiedCsv::Error::None) return false;
+    if (localLogActive) {
         return true;
     }
     SdCapacity capacity;
@@ -2379,6 +2556,7 @@ void initStorage() {
     };
 
     sdReady = false;
+    clearSettingsCache();
     sdInitFrequencyHz = 0;
     SD.end();
     sharedSpi.end();
@@ -2432,6 +2610,7 @@ void initStorage() {
     } else {
         Serial.println("SD init failed all speeds");
     }
+    if (sdReady) recoverSettings();
     loadUiSettings();
     invalidateStorageList();
     meshRadioResume(resumeMeshRadio);
@@ -2936,7 +3115,7 @@ void setCaptureMode(CaptureMode mode) {
 
     CaptureMode previousMode = captureMode;
     stopCaptureScan();
-    if (logFile) {
+    if (localLogActive) {
         finalizeActiveLogFile();
     }
 
@@ -3159,7 +3338,7 @@ drive::Check checkDrive(bool preview) {
     auto nodes = advNodesStatus();
     bool cluster = captureMode == CAPTURE_AP && nodes.configured &&
                    (nodes.enabled || !nodeAutoState.suppressed);
-    bool busy = wardriveStarted || logFile || meshRadioStatus().logOpen || uploadRequested ||
+    bool busy = wardriveStarted || localLogActive || meshRadioStatus().logOpen || uploadRequested ||
                 !ui_capture_start_allowed(uploadRunning || uploadMode || advNodesUpdateStatus().active);
     bool mounted = sdReady;
     if (!busy) {
@@ -3203,20 +3382,37 @@ drive::Check checkDrive(bool preview) {
 }
 
 void startWardrive() {
-    if (wardriveStarted || checkDrive(false) != drive::Check::Ready) return;
+    if (wardriveStarted) return;
+    // A completed write can still be waiting for the main loop. Account for
+    // it against the old trip before checking whether a new one may start.
+    serviceTrip();
+    if (advNodeWritesPending()) advNodesDrainWrites();
+    if (checkDrive(false) != drive::Check::Ready) return;
+
+    // Reset only after admission. A failed R must leave the old trip intact.
+    // The node-only path can finish without ever closing a local CSV.
+    resetCaptureDedupe();
+    observationCount = totalApCount = totalBtCount = interpolatedNodeRows = 0;
+    duplicateApCount = duplicateBtCount = 0;
+    latestNetworkCount = latestBleDeviceCount = 0;
+    currentLogObservationCount = expectedLogBytes = 0;
+    logPath = "";
     showDriveCheck = false;
     wardriveManualPaused = false;
     serialDumpLockout = false;
 
     nodeDrive = esp_random();
+    advNodesBeginTrip(nodeDrive);
     trip = TripTrack{};
     trip.startedMs = millis();
-    trip.startAp = totalApCount;
     dashboardMotion = {};
     tripAlerts.reset();
+    localLogError = verifiedCsv::Error::None;
     tripWarning = driveAlerts::Warning::None;
     trips.begin(SD, tripSample());
     wardriveStarted = true;
+    setScreen(SCREEN_DASHBOARD);
+    invalidateUi();
     captureChannelPlanIndex = 0;
     meshRadioResume(true);
     Serial.printf("Wardrive started mode=%s gps_fix=%s sats=%d log=deferred_until_first_row\n",
@@ -3228,7 +3424,6 @@ void serviceTrip() {
     if (!sdReady || (!trips.finishing() && !trips.due(tripTimeMs()))) return;
     if (advNodeWritesPending()) advNodesDrainWrites();
     bool busy = sdWriteBusy || advNodeWritesPending();
-    if (!busy && trips.live()) flushLogIfDue(true);
     const bool finalCheck = trips.finishing() && !busy;
     trips.service(SD, tripSample(), busy);
     if (finalCheck) {
@@ -3256,7 +3451,7 @@ void stopWardrive(bool manual) {
     wardriveStarted = false;
     wardriveManualPaused = manual;
     stopCaptureScan();
-    if (logFile) {
+    if (localLogActive) {
         finalizeActiveLogFile();
     }
     closeTripMeshLog();
@@ -3480,7 +3675,7 @@ bool writeObservation(const char *ssid, size_t ssidLength, const uint8_t *bssid,
     if (!fix.valid) {
         return false;
     }
-    if (logFile && currentLogObservationCount >= LOG_ROLLOVER_COUNT) {
+    if (localLogActive && currentLogObservationCount >= LOG_ROLLOVER_COUNT) {
         Serial.printf("Log rollover mode=%s rows=%lu\n", captureModeName(activeLogCaptureMode),
                       static_cast<unsigned long>(currentLogObservationCount));
         finalizeActiveLogFile();
@@ -3492,22 +3687,10 @@ bool writeObservation(const char *ssid, size_t ssidLength, const uint8_t *bssid,
 
     String &row = captureRowBuffer;
     formatWifiRow(ssid, ssidLength, bssid, authMode, channel, rssi, fix, row, "WIFI");
-    sdWriteBusy = true;
-    size_t written = logFile.print(row);
-    sdWriteBusy = false;
-    sdWriteError = written != row.length();
-    if (sdWriteError) {
-        trips.writeFailed();
-        Serial.printf("CSV short write wanted=%u wrote=%u\n",
-                      static_cast<unsigned int>(row.length()), static_cast<unsigned int>(written));
-        return false;
-    }
-
+    if (!appendLocalCsv(row.c_str(), row.length())) return false;
     ++observationCount;
-    ++currentLogObservationCount;
-    expectedLogBytes += written;
+    if (++currentLogObservationCount == 1) trips.file();
     trips.row(nodeFix ? triplog::Row::Node : triplog::Row::Wifi, fix.valid);
-    ++logRowsSinceFlush;
     cachedLogStatsValid = false;
     return true;
 }
@@ -3566,7 +3749,7 @@ void countNodeWrite(const NodeWrite &j) {
     if (j.interpolated)
         ++interpolatedNodeRows;
     ++observationCount;
-    trips.row(triplog::Row::Node, true);
+    trips.clusterRow();
     cachedLogStatsValid = false;
 }
 bool advLogNode(const cl_observation &o) {
@@ -3595,7 +3778,7 @@ bool writeBleObservation(BLEAdvertisedDevice &device, const String &mac) {
     if (REQUIRE_GPS_FIX_TO_LOG && !gpsHasFreshFix()) {
         return false;
     }
-    if (logFile && currentLogObservationCount >= LOG_ROLLOVER_COUNT) {
+    if (localLogActive && currentLogObservationCount >= LOG_ROLLOVER_COUNT) {
         Serial.printf("Log rollover mode=%s rows=%lu\n", captureModeName(activeLogCaptureMode),
                       static_cast<unsigned long>(currentLogObservationCount));
         finalizeActiveLogFile();
@@ -3639,47 +3822,12 @@ bool writeBleObservation(BLEAdvertisedDevice &device, const String &mac) {
     }
     row += ",,,BLE\r\n";
 
-    sdWriteBusy = true;
-    size_t written = logFile.print(row);
-    sdWriteBusy = false;
-    sdWriteError = written != row.length();
-    if (sdWriteError) {
-        trips.writeFailed();
-        Serial.printf("BLE CSV short write wanted=%u wrote=%u\n",
-                      static_cast<unsigned int>(row.length()), static_cast<unsigned int>(written));
-        return false;
-    }
-
+    if (!appendLocalCsv(row.c_str(), row.length())) return false;
     ++observationCount;
-    ++currentLogObservationCount;
-    expectedLogBytes += written;
+    if (++currentLogObservationCount == 1) trips.file();
     trips.row(triplog::Row::Bluetooth, hasFix);
-    ++logRowsSinceFlush;
     cachedLogStatsValid = false;
     return true;
-}
-
-void flushLogIfDue(bool force) {
-    if (!logFile || logRowsSinceFlush == 0) {
-        return;
-    }
-
-    uint32_t now = millis();
-    bool rowsDue = logRowsSinceFlush >= LOG_FLUSH_ROW_BATCH;
-    bool timeDue = now - lastLogFlushMs >= LOG_FLUSH_INTERVAL_MS;
-    if (!force && !rowsDue && !timeDue) {
-        return;
-    }
-
-    sdWriteBusy = true;
-    uint32_t started = micros();
-    logFile.flush();
-    uint32_t elapsed = micros() - started;
-    ++hardwareStats.flushes;
-    if (elapsed > hardwareStats.maxFlushUs) hardwareStats.maxFlushUs = elapsed;
-    sdWriteBusy = false;
-    logRowsSinceFlush = 0;
-    lastLogFlushMs = now;
 }
 
 void handleScanResults(int networkCount) {
@@ -3975,16 +4123,56 @@ String trimFileText(String value) {
     return value;
 }
 
-String readSdTextFile(const char *path) {
-    if (!sdReady || !SD.exists(path)) {
-        return "";
-    }
+constexpr const char *settingsPaths[] = {
+    WIFI_SSID_PATH, WIFI_PASSWORD_PATH, WDG_API_KEY_PATH, UI_THEME_PATH, LED_MODE_PATH,
+    SCREEN_SAVER_PATH, DISPLAY_MODE_PATH, PICKUP_WAKE_PATH, MESH_BEEP_PATH,
+    TRIP_BEEP_PATH, AXON_DETECT_PATH, CONFIG_BACKUP_PATH
+};
+constexpr size_t settingCount = sizeof(settingsPaths) / sizeof(settingsPaths[0]);
+static_assert(settingCount <= 16, "Settings recovery mask too small");
+uint16_t unresolvedSettings = 0;
 
+bool settingReady(const char *path) {
+    for (size_t i = 0; unresolvedSettings && i < settingCount; ++i)
+        if ((unresolvedSettings & (1u << i)) && !strcmp(path, settingsPaths[i])) return false;
+    return true;
+}
+
+void clearSettingsCache() {
+    settingsSsid = settingsPassword = settingsEditValue = "";
+    settingsEditing = false;
+    forgetPrompt.cancel();
+    settingsNotice = "";
+    unresolvedSettings = 0;
+    settingsRecoveryError = false;
+}
+
+void recoverSettings() {
+    unresolvedSettings = 0;
+    for (size_t i = 0; i < settingCount; ++i) {
+        if (!settingsStore::recover(SD, settingsPaths[i])) unresolvedSettings |= 1u << i;
+    }
+    settingsRecoveryError = unresolvedSettings != 0;
+    if (settingsRecoveryError) settingsNotice = "CHECK SD / SETTINGS NEED REVIEW";
+}
+
+bool maintenanceReady() {
+    return sdReady && !wardriveStarted && !trips.finishing() && !advNodeWritesPending() &&
+           !sdWriteBusy && !uploadRequested && !uploadRunning && !uploadMode &&
+           !confirmNodeUpdate && !advNodesUpdateStatus().active;
+}
+
+String readSdTextFile(const char *path) {
+    if (!sdReady || !settingReady(path) || !SD.exists(path)) return "";
     File file = SD.open(path, FILE_READ);
     if (!file) {
         return "";
     }
 
+    if (file.isDirectory() || file.size() > 1024) {
+        file.close();
+        return "";
+    }
     String value = file.readStringUntil('\n');
     file.close();
     return trimFileText(value);
@@ -4018,24 +4206,18 @@ void loadUiSettings() {
         provisionSdCredential("password", WIFI_PASSWORD_PATH, settingsPassword, 64);
     }
 
-    value = readSdTextFile(UI_THEME_PATH);
-    int parsed = value.toInt();
-    uiTheme = value.length() && parsed >= 0 && parsed < UI_THEME_COUNT ? parsed : 0;
-    value = readSdTextFile(LED_MODE_PATH);
-    parsed = value.toInt();
-    ledMode = value.length() && parsed >= 0 && parsed < LED_MODE_COUNT
-                  ? static_cast<LedMode>(parsed)
-                  : LED_RAINBOW;
-    value = readSdTextFile(SCREEN_SAVER_PATH);
-    parsed = value.toInt();
-    screenSaverOption = value.length() && parsed >= 0 && parsed <= 3 ? parsed : 0;
-    value = readSdTextFile(PICKUP_WAKE_PATH);
-    pickupWakeEnabled = !value.length() || value.toInt() != 0;
-    value = readSdTextFile(MESH_BEEP_PATH);
-    meshMessageBeeps = !value.length() || value.toInt() != 0;
-    tripBeeps = readSdTextFile(TRIP_BEEP_PATH) == "1";
-    value = readSdTextFile(AXON_DETECT_PATH);
-    axonDetectionEnabled = !value.length() || value.toInt() != 0;
+    auto setting = [](const char *path, uint8_t count, uint8_t fallback) {
+        return deviceSettings::digit(readSdTextFile(path).c_str(), count, fallback);
+    };
+    uiTheme = setting(UI_THEME_PATH, UI_THEME_COUNT, 0);
+    ledMode = static_cast<LedMode>(setting(LED_MODE_PATH, LED_MODE_COUNT, LED_RAINBOW));
+    screenSaverOption = setting(SCREEN_SAVER_PATH, 4, 0);
+    pickupWakeEnabled = setting(PICKUP_WAKE_PATH, 2, 1);
+    meshMessageBeeps = setting(MESH_BEEP_PATH, 2, 1);
+    tripBeeps = setting(TRIP_BEEP_PATH, 2, 0);
+    axonDetectionEnabled = setting(AXON_DETECT_PATH, 2, 1);
+    displayMode = setting(DISPLAY_MODE_PATH, deviceSettings::displayCount, 0);
+    if (!displaySleeping) writeBacklight(controls::brightness(displayMode));
     applyTheme();
     lastDiscoLedMs = 0;
     updateDiscoLed();
@@ -4043,128 +4225,86 @@ void loadUiSettings() {
 
 bool provisionSdCredential(const char *name, const char *path, const String &value,
                            size_t maxLength, bool allowEmpty) {
-    if (!sdReady || (!allowEmpty && value.length() == 0) || value.length() > maxLength ||
+    if (!sdReady || (!allowEmpty && !value.length()) || value.length() > maxLength ||
         value.indexOf('\r') >= 0 || value.indexOf('\n') >= 0) {
-        Serial.printf("CREDENTIAL %s rejected len=%u sd=%u\n", name,
-                      static_cast<unsigned>(value.length()), sdReady);
+        Serial.printf("CREDENTIAL %s rejected sd=%u\n", name, sdReady);
         return false;
     }
 
-    String temporaryPath = String(path) + ".tmp";
-    SD.remove(temporaryPath);
-    File file = SD.open(temporaryPath, FILE_WRITE);
-    if (!file) {
-        Serial.printf("CREDENTIAL %s write_failed\n", name);
-        return false;
-    }
-    size_t written = file.print(value);
-    file.flush();
-    file.close();
-    if (written != value.length() || readSdTextFile(temporaryPath.c_str()) != value) {
-        SD.remove(temporaryPath);
-        Serial.printf("CREDENTIAL %s verify_failed\n", name);
-        return false;
-    }
-
-    SD.remove(path);
-    bool saved = SD.rename(temporaryPath, path) && readSdTextFile(path) == value;
-    if (!saved) {
-        SD.remove(temporaryPath);
-    }
-    Serial.printf("CREDENTIAL %s saved=%u len=%u\n", name, saved,
-                  static_cast<unsigned>(value.length()));
+    bool saved = settingsStore::replace(SD, path, value.c_str(), value.length());
+    if (!saved || !settingReady(path)) recoverSettings();
+    Serial.printf("CREDENTIAL %s saved=%u\n", name, saved);
     return saved;
 }
 
+deviceSettings::Preferences currentPreferences() {
+    deviceSettings::Preferences p;
+    settingsSsid.toCharArray(p.ssid, sizeof(p.ssid));
+    p.theme = uiTheme;
+    p.led = static_cast<uint8_t>(ledMode);
+    p.saver = screenSaverOption;
+    p.pickup = pickupWakeEnabled;
+    p.mesh = meshMessageBeeps;
+    p.trip = tripBeeps;
+    p.axon = axonDetectionEnabled;
+    p.display = displayMode;
+    return p;
+}
+
 bool saveConfigBackup() {
-    if (!sdReady)
-        return false;
-    String body = "ADV_CONFIG=1\n";
-    body += "ssid=" + settingsSsid + "\n";
-    body += "theme=" + String(uiTheme) + "\n";
-    body += "led=" + String(static_cast<uint8_t>(ledMode)) + "\n";
-    body += "saver=" + String(screenSaverOption) + "\n";
-    body += "pickup_wake=" + String(pickupWakeEnabled ? 1 : 0) + "\n";
-    body += "mesh_beep=" + String(meshMessageBeeps ? 1 : 0) + "\n";
-    body += "trip_beep=" + String(tripBeeps ? 1 : 0) + "\n";
-    body += "axon_detect=" + String(axonDetectionEnabled ? 1 : 0) + "\n";
-    String temporaryPath = String(CONFIG_BACKUP_PATH) + ".TMP";
-    SD.remove(temporaryPath);
-    File file = SD.open(temporaryPath, FILE_WRITE);
-    if (!file)
-        return false;
-    size_t written = file.print(body);
-    file.flush();
-    file.close();
-    File verify = SD.open(temporaryPath, FILE_READ);
-    String saved = verify ? verify.readString() : "";
-    if (verify)
-        verify.close();
-    if (written != body.length() || saved != body) {
-        SD.remove(temporaryPath);
-        return false;
-    }
-    SD.remove(CONFIG_BACKUP_PATH);
-    bool ok = SD.rename(temporaryPath, CONFIG_BACKUP_PATH);
-    if (!ok)
-        SD.remove(temporaryPath);
+    if (!maintenanceReady() || settingsSsid.length() > 32) return false;
+    char bytes[deviceSettings::backupCapacity];
+    size_t n = deviceSettings::encode(bytes, currentPreferences());
+    bool ok = n && settingsStore::replace(SD, CONFIG_BACKUP_PATH, bytes, n);
+    if (!ok || !settingReady(CONFIG_BACKUP_PATH)) recoverSettings();
     Serial.printf("CONFIG backup=%u path=%s secrets=excluded\n", ok, CONFIG_BACKUP_PATH);
     return ok;
 }
 
 bool restoreConfigBackup() {
-    if (!sdReady || !SD.exists(CONFIG_BACKUP_PATH))
-        return false;
+    if (!maintenanceReady() || !settingReady(CONFIG_BACKUP_PATH) ||
+        !SD.exists(CONFIG_BACKUP_PATH)) return false;
     File file = SD.open(CONFIG_BACKUP_PATH, FILE_READ);
-    if (!file)
-        return false;
-    String header = trimFileText(file.readStringUntil('\n'));
-    String ssid;
-    int tripBeep = tripBeeps ? 1 : 0; // Older backups preserve the current preference.
-    int theme = -1, led = -1, saver = -1, pickupWake = 1, meshBeep = 1, axonDetect = 1;
-    while (file.available()) {
-        String line = file.readStringUntil('\n');
-        line.replace("\r", "");
-        int separator = line.indexOf('=');
-        if (separator < 0)
-            continue;
-        String key = line.substring(0, separator);
-        String value = line.substring(separator + 1);
-        if (key == "ssid")
-            ssid = value;
-        else if (key == "theme")
-            theme = value.toInt();
-        else if (key == "led")
-            led = value.toInt();
-        else if (key == "saver")
-            saver = value.toInt();
-        else if (key == "pickup_wake")
-            pickupWake = value.toInt();
-        else if (key == "mesh_beep")
-            meshBeep = value.toInt();
-        else if (key == "trip_beep") {
-            if (value != "0" && value != "1") return false;
-            tripBeep = value.toInt();
-        } else if (key == "axon_detect")
-            axonDetect = value.toInt();
-    }
+    if (!file || file.isDirectory()) return false;
+    char bytes[deviceSettings::backupCapacity];
+    size_t n = file.size();
+    bool valid = n && n < sizeof(bytes) && file.read(reinterpret_cast<uint8_t *>(bytes), n) == n;
     file.close();
-    if (header != "ADV_CONFIG=1" || ssid.length() > 32 || theme < 0 || theme >= UI_THEME_COUNT ||
-        led < 0 || led >= LED_MODE_COUNT || saver < 0 || saver > 3 || pickupWake < 0 ||
-        pickupWake > 1 || meshBeep < 0 || meshBeep > 1 || axonDetect < 0 || axonDetect > 1)
-        return false;
-    bool ok = provisionSdCredential("ssid", WIFI_SSID_PATH, ssid, 32, true) &&
-              provisionSdCredential("theme", UI_THEME_PATH, String(theme), 1) &&
-              provisionSdCredential("led", LED_MODE_PATH, String(led), 1) &&
-              provisionSdCredential("saver", SCREEN_SAVER_PATH, String(saver), 1) &&
-              provisionSdCredential("pickup_wake", PICKUP_WAKE_PATH, String(pickupWake), 1) &&
-              provisionSdCredential("mesh_beep", MESH_BEEP_PATH, String(meshBeep), 1) &&
-              provisionSdCredential("trip_beep", TRIP_BEEP_PATH, String(tripBeep), 1) &&
-              provisionSdCredential("axon_detect", AXON_DETECT_PATH, String(axonDetect), 1);
-    if (ok)
-        loadUiSettings();
+    auto p = currentPreferences();
+    if (!valid || !deviceSettings::decode(bytes, n, p)) return false;
+    // Each setting is independently recoverable. Keep the verified backup
+    // intact for a retry and reload the actual state even after a partial restore.
+    bool ok = provisionSdCredential("ssid", WIFI_SSID_PATH, p.ssid, 32, true) &&
+              provisionSdCredential("theme", UI_THEME_PATH, String(p.theme), 1) &&
+              provisionSdCredential("led", LED_MODE_PATH, String(p.led), 1) &&
+              provisionSdCredential("saver", SCREEN_SAVER_PATH, String(p.saver), 1) &&
+              provisionSdCredential("pickup_wake", PICKUP_WAKE_PATH, String(p.pickup), 1) &&
+              provisionSdCredential("mesh_beep", MESH_BEEP_PATH, String(p.mesh), 1) &&
+              provisionSdCredential("trip_beep", TRIP_BEEP_PATH, String(p.trip), 1) &&
+              provisionSdCredential("axon_detect", AXON_DETECT_PATH, String(p.axon), 1) &&
+              provisionSdCredential("display", DISPLAY_MODE_PATH, String(p.display), 1);
+    loadUiSettings();
     Serial.printf("CONFIG restore=%u path=%s secrets=unchanged\n", ok, CONFIG_BACKUP_PATH);
     return ok;
+}
+
+void handleForget(char key) {
+    auto decision = forgetPrompt.input(millis(), key, keyboardShiftPressed, true);
+    if (decision == controls::Choice::Wait) return;
+    if (decision != controls::Choice::Accept || !maintenanceReady()) {
+        settingsNotice = decision == controls::Choice::Expired ? "TIMED OUT / NO CHANGE" :
+                                                                "CANCELLED / NO CHANGE";
+        return;
+    }
+    // Forget the backup too: even though it has no password or API key,
+    // it can restore the SSID. Always attempt all paths on partial failure.
+    bool ok = true;
+    for (const char *path : {CONFIG_BACKUP_PATH, WDG_API_KEY_PATH, WIFI_PASSWORD_PATH, WIFI_SSID_PATH})
+        if (!settingsStore::forget(SD, path)) ok = false;
+    clearSettingsCache();
+    recoverSettings();
+    loadUiSettings();
+    settingsNotice = ok ? "SD CREDENTIALS + BACKUP REMOVED" : "INCOMPLETE / CHECK SD AND RETRY";
 }
 
 bool handleSettingsKey(char key) {
@@ -4204,10 +4344,12 @@ bool handleSettingsKey(char key) {
     }
 
     if (key == ',' || key == ';') {
+        settingsNotice = "";
         settingsSelection = (settingsSelection + SETTINGS_ROW_COUNT - 1) % SETTINGS_ROW_COUNT;
         return true;
     }
     if (key == '.' || key == '/') {
+        settingsNotice = "";
         settingsSelection = (settingsSelection + 1) % SETTINGS_ROW_COUNT;
         return true;
     }
@@ -4220,19 +4362,36 @@ bool handleSettingsKey(char key) {
             settingsSelection == SETTINGS_PASSWORD ? "TYPE NEW PASSWORD" : "EDIT WIFI NAME";
         return true;
     }
-    if (settingsSelection == SETTINGS_CONFIG) {
+    if (settingsSelection == SETTINGS_FORGET || settingsSelection == SETTINGS_CONFIG) {
+        if (!maintenanceReady()) {
+            settingsNotice = !sdReady ? "INSERT SD AND RESTART" : "STOP AND FINISH WRITES FIRST";
+            return true;
+        }
+        if (settingsSelection == SETTINGS_FORGET) {
+            forgetPrompt.arm(millis());
+            return true;
+        }
         bool restored = keyboardShiftPressed;
         bool ok = restored ? restoreConfigBackup() : saveConfigBackup();
         settingsNotice =
             ok ? (restored ? "CONFIG RESTORED" : "CONFIG BACKED UP")
-               : (restored ? "RESTORE FAILED / NO BACKUP" : "BACKUP FAILED / CHECK SD");
+               : (restored ? "RESTORE FAILED / CHECK AND RETRY" : "BACKUP FAILED / CHECK SD");
         return true;
     }
 
     const char *path;
     const char *field;
     uint8_t value;
-    if (settingsSelection == SETTINGS_THEME) {
+    if (settingsSelection == SETTINGS_DISPLAY) {
+        displayMode = (displayMode + 1) % deviceSettings::displayCount;
+        writeBacklight(controls::brightness(displayMode));
+        lastDiscoLedMs = 0;
+        updateDiscoLed();
+        invalidateUi();
+        path = DISPLAY_MODE_PATH;
+        field = "display";
+        value = displayMode;
+    } else if (settingsSelection == SETTINGS_THEME) {
         uiTheme = (uiTheme + 1) % UI_THEME_COUNT;
         applyTheme();
         path = UI_THEME_PATH;
@@ -4274,6 +4433,8 @@ bool handleSettingsKey(char key) {
     }
     bool saved = provisionSdCredential(field, path, String(value), 1);
     settingsNotice = saved ? "SAVED" : "ACTIVE / NOT SAVED";
+    if (settingsSelection == SETTINGS_DISPLAY && backlightFallback)
+        settingsNotice = "DIM UNAVAILABLE / FULL BRIGHTNESS";
     return true;
 }
 
@@ -4294,18 +4455,15 @@ WdgResult beginWdgFile(const String &path, wdg::FileId &before) {
                ? WdgResult::Pending : WdgResult::CheckSD;
 }
 
-bool deleteUploadedLocalCopy(const String &path);
-
-size_t collectPendingWdgFiles(UploadQueueStats &stats, bool cleanupUploaded) {
+// Preparing an upload never removes logs or receipts. Cleanup is a separate
+// stopped-device action with an operator-reviewed, verified file list.
+size_t collectPendingWdgFiles(UploadQueueStats &stats) {
     stats = {};
-    size_t cleanupCount = 0;
     uint32_t scanned = 0;
     if (!sdReady) {
         ++stats.check;
         return 0;
     }
-    if (logFile)
-        flushLogIfDue(true);
     File dir = SD.open("/wardrive");
     if (!dir || !dir.isDirectory()) {
         if (dir)
@@ -4334,33 +4492,11 @@ size_t collectPendingWdgFiles(UploadQueueStats &stats, bool cleanupUploaded) {
             // Even a truncated header-only file can have an older receipt.
             if (!empty || receipt != WdgResult::Pending)
                 stats.consider(uploadCandidates, path.c_str(), bytes, receipt);
-
-            // Do not mutate the directory while enumerating it. A local skip
-            // or an unreadable marker must never authorize cleanup.
-            if (cleanupUploaded && AUTO_DELETE_UPLOADED_CSV && wdg::delivered(receipt)) {
-                if (path.length() >= sizeof(cleanupPaths[0])) {
-                    ++stats.check;
-                } else if (cleanupCount == MAX_EMPTY_CLEANUP_FILES) {
-                    ++stats.cleanupOverflow;
-                } else {
-                    path.toCharArray(cleanupPaths[cleanupCount], sizeof(cleanupPaths[0]));
-                    ++cleanupCount;
-                }
-            }
         }
         ++scanned;
         serviceBusyWork(uploadRunning && (scanned & 7) == 0);
     }
     dir.close();
-
-    for (size_t i = 0; i < cleanupCount && !uploadCancelRequested; ++i) {
-        if (deleteUploadedLocalCopy(cleanupPaths[i])) {
-            ++stats.cleaned;
-        } else {
-            ++stats.cleanupFailed;
-        }
-        serviceBusyWork(false);
-    }
 
     return stats.pending;
 }
@@ -4370,11 +4506,11 @@ void printUploadQueueSummary() {
     size_t pendingCount = collectPendingWdgFiles(stats);
     Serial.printf(
         "WDG queue csv=%lu mesh=%lu pending=%lu uploaded=%lu header_only=%lu overflow=%lu "
-        "cleanup_overflow=%lu check=%lu skipped=%lu review=%lu\n",
+        "check=%lu skipped=%lu review=%lu\n",
         static_cast<unsigned long>(stats.csvFiles), static_cast<unsigned long>(stats.meshFiles),
         static_cast<unsigned long>(stats.pending), static_cast<unsigned long>(stats.uploaded),
         static_cast<unsigned long>(stats.headerOnly), static_cast<unsigned long>(stats.overflow),
-        static_cast<unsigned long>(stats.cleanupOverflow), static_cast<unsigned long>(stats.check),
+        static_cast<unsigned long>(stats.check),
         static_cast<unsigned long>(stats.skipped), static_cast<unsigned long>(stats.review));
     for (size_t i = 0; i < pendingCount; ++i) {
         Serial.printf("WDG pending[%u] path=%s bytes=%lu\n", static_cast<unsigned>(i),
@@ -4436,33 +4572,7 @@ WdgResult finishWdgFile(const String &path, wdg::UploadRecord &record,
     invalidateStorageList();
     if (result == WdgResult::CheckSD)
         Serial.println("WDG receipt write or verification failed");
-    if (AUTO_DELETE_UPLOADED_CSV && wdg::delivered(result)) {
-        if (deleteUploadedLocalCopy(path))
-            ++uploadDeleteCount;
-        else
-            ++uploadDeleteFailCount;
-    }
     return result;
-}
-
-bool deleteUploadedLocalCopy(const String &csvPath) {
-    // Never trust a stale directory listing or an earlier upload decision.
-    wdg::ReceiptPaths markers(csvPath.c_str());
-    if (!markers.kind || !wdg::delivered(fileReceipt(csvPath))) return false;
-    bool removed = SD.remove(csvPath);
-    if (!removed) {
-        Serial.printf("WDG uploaded file retained delete_failed path=%s\n", csvPath.c_str());
-        invalidateStorageList();
-        return false;
-    }
-
-    if (SD.exists(markers.current) && !SD.remove(markers.current)) {
-        Serial.println("WDG orphan marker cleanup failed");
-    }
-    cachedLogStatsValid = false;
-    invalidateStorageList();
-    Serial.printf("WDG uploaded file deleted path=%s\n", csvPath.c_str());
-    return true;
 }
 
 String captureCountLogPath(CaptureMode mode, uint32_t rowCount, uint8_t suffix) {
@@ -4489,21 +4599,21 @@ String uniqueCaptureCountLogPath(CaptureMode mode, uint32_t rowCount, const Stri
 }
 
 void finalizeActiveLogFile() {
-    if (!logFile) {
+    if (!localLogActive) {
         return;
     }
 
     String previousPath = logPath;
     uint32_t rowCount = currentLogObservationCount;
     CaptureMode logMode = activeLogCaptureMode;
-    flushLogIfDue(true);
-    logFile.close();
+    localLogActive = false;
     currentLogObservationCount = 0;
-    logRowsSinceFlush = 0;
     resetCaptureDedupe();
 
-    // A successful buffered print can still leave a short file after close.
-    if (!sdReady || !triplog::closedLogMatches(SD, previousPath.c_str(), expectedLogBytes)) {
+    // Verify the final total independently of the per-row tail checks.
+    if (localLogError != verifiedCsv::Error::None || !sdReady ||
+        !triplog::closedLogMatches(SD, previousPath.c_str(), expectedLogBytes)) {
+        if (localLogError == verifiedCsv::Error::None) localLogError = verifiedCsv::Error::Size;
         sdWriteError = true;
         trips.writeFailed();
         invalidateStorageList();
@@ -4520,7 +4630,6 @@ void finalizeActiveLogFile() {
             logPath = finalPath;
         }
     }
-    if (rowCount) trips.file();
     cachedLogStatsValid = false;
     invalidateStorageList();
 }
@@ -4582,9 +4691,6 @@ void loadStorageFileList(bool force) {
         storageTopIndex = 0;
         storageListDirty = false;
         return;
-    }
-    if (logFile) {
-        flushLogIfDue(true);
     }
 
     storageIndexStartedMs = millis();
@@ -4686,22 +4792,52 @@ void moveStorageSelection(int delta) {
                   storageFiles[storageSelectedIndex].name.c_str());
 }
 
-void toggleStorageAction() {
-    storageAction =
-        storageAction == STORAGE_ACTION_UPLOAD ? STORAGE_ACTION_DELETE : STORAGE_ACTION_UPLOAD;
-    setStorageNotice(storageAction == STORAGE_ACTION_UPLOAD ? "UPLOAD?" : "DELETE?");
-    Serial.printf("Storage action=%s\n",
-                  storageAction == STORAGE_ACTION_UPLOAD ? "upload" : "delete");
+bool stableList() {
+    return maintenanceReady() && !storageIndexRunning && !storageIndexStartPending &&
+           !storageListDirty && !localLogActive && !meshRadioStatus().logOpen;
 }
 
-void confirmStorageAction() {
-    if (storageAction == STORAGE_ACTION_UPLOAD) {
-        uploadSelectedStorageFile();
-    } else if (storageAction == STORAGE_ACTION_DELETE) {
-        deleteSelectedStorageFile();
-    } else {
-        deleteAllStorageFiles();
+void askFileAction(StorageAction action) {
+    filePrompt.cancel();
+    if (!stableList() || storageSelectedIndex >= storageFileCount) {
+        setStorageNotice(!sdReady ? "NO SD" : !maintenanceReady() ? "STOP AND FINISH WRITES FIRST" :
+                         !stableList() ? "WAIT FOR FILE LIST" : "NO FILE");
+        return;
     }
+    const auto &item = storageFiles[storageSelectedIndex];
+    if (!storageLogPath(item.path) ||
+        (action == STORAGE_ACTION_DELETE &&
+         (!safeCleanup::logPath(item.path.c_str()) ||
+          !wdg::identify(SD, item.path.c_str(), filePromptId, serviceReceiptRead) ||
+          filePromptId.size != item.bytes))) {
+        setStorageNotice("CHECK FILE / RETRY");
+        return;
+    }
+    filePromptPath = item.path;
+    if (!filePromptPath.length() || filePromptPath != item.path) {
+        setStorageNotice("LOW MEMORY / RETRY");
+        return;
+    }
+    storageAction = action;
+    filePromptBytes = item.bytes;
+    filePrompt.arm(millis());
+}
+
+void handleFilePrompt(char key) {
+    auto choice = filePrompt.input(millis(), key, keyboardShiftPressed, storageAction == STORAGE_ACTION_DELETE);
+    if (choice == controls::Choice::Wait) return;
+    if (choice != controls::Choice::Accept) {
+        setStorageNotice(choice == controls::Choice::Expired ? "TIMED OUT / NO CHANGE" : "CANCELLED");
+        return;
+    }
+    if (!stableList() || storageSelectedIndex >= storageFileCount ||
+        storageFiles[storageSelectedIndex].path != filePromptPath ||
+        storageFiles[storageSelectedIndex].bytes != filePromptBytes) {
+        setStorageNotice("LIST CHANGED / REVIEW AGAIN");
+        return;
+    }
+    if (storageAction == STORAGE_ACTION_UPLOAD) uploadSelectedStorageFile();
+    else if (storageAction == STORAGE_ACTION_DELETE) deleteSelectedStorageFile();
 }
 
 void openUploadHistory() {
@@ -4748,19 +4884,8 @@ void uploadSelectedStorageFile() {
     }
     item.receipt = fileReceipt(item.path);
     if (item.receipt != WdgResult::Pending) {
-        if (!AUTO_DELETE_UPLOADED_CSV || !wdg::delivered(item.receipt)) {
-            setStorageNotice(String(wdg::label(item.receipt)) + " / KEPT");
-            storageActionMode = false;
-            return;
-        }
-        bool removed = !AUTO_DELETE_UPLOADED_CSV || deleteUploadedLocalCopy(item.path);
-        uploadState = removed ? UPLOAD_DONE : UPLOAD_ERROR;
-        uploadStatusText = removed ? "CLEAN" : "KEPT";
-        setStorageNotice(removed ? "LOCAL DELETED" : "DELETE FAILED");
-        if (removed) {
-            loadStorageFileList(true);
-        }
-        refreshUi(true);
+        setStorageNotice(String(wdg::label(item.receipt)) + " / KEPT");
+        filePrompt.cancel();
         return;
     }
 
@@ -4778,8 +4903,6 @@ void uploadSelectedStorageFile() {
     uploadMode = true;
     uploadCancelRequested = false;
     uploadTotals = {};
-    uploadDeleteCount = 0;
-    uploadDeleteFailCount = 0;
     uploadLastHttpStatus = 0;
     uploadState = UPLOAD_CONNECTING;
     uploadStatusText = "CONNECT";
@@ -4787,7 +4910,7 @@ void uploadSelectedStorageFile() {
     refreshUi(true);
 
     MeshRadioStatus mesh = meshRadioStatus();
-    bool selectedActiveLog = logFile && item.path == logPath;
+    bool selectedActiveLog = localLogActive && item.path == logPath;
     bool selectedActiveMesh = mesh.logOpen && item.path == meshRadioLogPath();
     prepareForUpload();
     if (selectedActiveLog || selectedActiveMesh) {
@@ -4809,11 +4932,11 @@ void uploadSelectedStorageFile() {
         uploadTotals.record(result);
     uploadState = uploadTotals.failed ? UPLOAD_ERROR : UPLOAD_DONE;
     uploadStatusText = cancelled ? "CANCEL" : wdg::label(result);
-    setStorageNotice(uploadDeleteFailCount ? "SENT / DELETE FAILED" : uploadStatusText);
+    setStorageNotice(uploadStatusText);
 
     uploadRunning = false;
     uploadMode = false;
-    storageActionMode = false;
+    filePrompt.cancel();
     WiFi.disconnect(false, true);
     restoreCaptureRadio();
     invalidateStorageList();
@@ -4845,7 +4968,7 @@ void deleteSelectedStorageFile() {
 
     StorageFileItem item = storageFiles[storageSelectedIndex];
     MeshRadioStatus mesh = meshRadioStatus();
-    if ((logFile && item.path == logPath) || (mesh.logOpen && item.path == meshRadioLogPath())) {
+    if ((localLogActive && item.path == logPath) || (mesh.logOpen && item.path == meshRadioLogPath())) {
         uploadState = UPLOAD_ERROR;
         uploadStatusText = "ACTIVE";
         setStorageNotice("ACTIVE LOG");
@@ -4854,14 +4977,22 @@ void deleteSelectedStorageFile() {
         return;
     }
 
-    bool ok = SD.remove(item.path);
+    wdg::FileId current;
+    if (!stableList() || item.path != filePromptPath ||
+        !wdg::identify(SD, item.path.c_str(), current, serviceReceiptRead) ||
+        !wdg::sameFile(current, filePromptId)) {
+        setStorageNotice("FILE CHANGED / KEPT");
+        invalidateStorageList();
+        return;
+    }
+    bool ok = SD.remove(item.path) && !SD.exists(item.path);
     if (ok) {
         wdg::ReceiptPaths markers(item.path.c_str());
         if (markers.kind && SD.exists(markers.current)) SD.remove(markers.current);
         // A pre-0.49 marker may also belong to a same-stem sibling.
     }
     cachedLogStatsValid = false;
-    storageActionMode = false;
+    filePrompt.cancel();
     uploadState = ok ? UPLOAD_DONE : UPLOAD_ERROR;
     uploadStatusText = ok ? "DELETED" : "ERROR";
     setStorageNotice(ok ? "DELETED" : "DEL FAIL");
@@ -4871,89 +5002,180 @@ void deleteSelectedStorageFile() {
     Serial.printf("Storage delete path=%s ok=%s\n", item.path.c_str(), ok ? "yes" : "no");
 }
 
-void deleteAllStorageFiles() {
-    if (advNodeWritesPending() || !recoverNodeWrites("/sd/wardrive")) {
-        setStorageNotice("WRITER BUSY");
-        return;
-    }
-    loadStorageFileList();
-    if (storageIndexRunning || storageIndexStartPending || storageListDirty) {
-        setStorageNotice("INDEXING");
-        refreshUi(true);
-        return;
-    }
-    MeshRadioStatus mesh = meshRadioStatus();
-    if (wardriveStarted || advNodeWritesPending() || logFile || mesh.logOpen) {
-        storageActionMode = false;
-        setStorageNotice("STOP WD FIRST");
-        refreshUi(true);
-        return;
-    }
-    if (!sdReady) {
-        storageActionMode = false;
-        setStorageNotice("NO SD");
-        return;
-    }
+// One file at a time. During long reads the digest helper services the
+// keyboard every 8 KiB. Cancellation only releases the snapshot after the
+// current helper has returned, never while it owns a reference to a file.
+void closeCleanup(const char *notice) {
+    cleanup.dir.close();
+    cleanup = Cleanup{};
+    if (notice) setStorageNotice(notice);
+    invalidateUi();
+}
 
-    uint32_t deleted = 0;
-    uint32_t failed = 0;
-    while (!failed) {
-        size_t batchCount = 0;
-        bool invalidPath = false;
-        File dir = SD.open("/wardrive");
-        if (!dir || !dir.isDirectory()) {
-            if (dir)
-                dir.close();
-            ++failed;
-            break;
-        }
-        while (batchCount < MAX_PENDING_UPLOAD_FILES) {
-            File entry = dir.openNextFile();
-            if (!entry)
-                break;
-            if (!entry.isDirectory()) {
-                String path = entryPath("/wardrive", entry.name());
-                if (storageLogPath(path) || path.endsWith(".WDG")) {
-                    if (path.length() >= sizeof(uploadCandidates[batchCount].path)) {
-                        invalidPath = true;
-                        entry.close();
-                        break;
-                    }
-                    path.toCharArray(uploadCandidates[batchCount].path,
-                                     sizeof(uploadCandidates[batchCount].path));
-                    ++batchCount;
-                }
-            }
-            entry.close();
-        }
-        bool moreMayRemain = batchCount == MAX_PENDING_UPLOAD_FILES;
-        dir.close();
-        if (invalidPath) {
-            ++failed;
-            break;
-        }
-        for (size_t i = 0; i < batchCount; ++i) {
-            if (SD.remove(uploadCandidates[i].path))
-                ++deleted;
-            else
-                ++failed;
-            serviceBusyWork(false);
-        }
-        if (!moreMayRemain || batchCount == 0)
-            break;
-    }
-
+void finishCleanup() {
+    cleanup.dir.close();
+    cleanup.items.reset();
+    cleanup.step = Cleanup::Done;
     cachedLogStatsValid = false;
-    storageActionMode = false;
-    uploadState = failed ? UPLOAD_ERROR : UPLOAD_DONE;
-    uploadStatusText = failed ? "ERROR" : "DELETED";
-    setStorageNotice(failed ? String("DELETED ") + deleted + " / FAIL " + failed
-                            : String("DELETED ALL ") + deleted);
     invalidateStorageList();
-    loadStorageFileList(true);
-    refreshUi(true);
-    Serial.printf("Storage delete all deleted=%lu failed=%lu\n",
-                  static_cast<unsigned long>(deleted), static_cast<unsigned long>(failed));
+    invalidateUi();
+}
+
+void beginCleanup() {
+    if (!stableList()) {
+        setStorageNotice(!maintenanceReady() ? "STOP AND FINISH WRITES FIRST" : "WAIT FOR FILE LIST");
+        return;
+    }
+    if (!recoverNodeWrites("/sd/wardrive") || !stableList()) {
+        setStorageNotice("CHECK SD / FINISH WRITES FIRST");
+        return;
+    }
+    // Leave space for the open directory, digest calculation and screen.
+    // Retry with a smaller batch if the heap is fragmented.
+    size_t free = heap_caps_get_free_size(MALLOC_CAP_8BIT);
+    size_t available = free > 16384 ? (free - 16384) / sizeof(safeCleanup::Candidate) : 0;
+    cleanup.capacity = min<size_t>(MAX_PENDING_UPLOAD_FILES, available);
+    while (cleanup.capacity) {
+        cleanup.items.reset(new (std::nothrow) safeCleanup::Candidate[cleanup.capacity]);
+        if (cleanup.items) break;
+        cleanup.capacity /= 2;
+    }
+    if (!cleanup.items) {
+        closeCleanup("LOW MEMORY / NO FILES REMOVED");
+        return;
+    }
+    cleanup.dir = SD.open("/wardrive");
+    if (!cleanup.dir || !cleanup.dir.isDirectory()) {
+        closeCleanup("CHECK SD / NO FILES REMOVED");
+        return;
+    }
+    cleanup.step = Cleanup::Scanning;
+}
+
+void handleCleanupKey(char key) {
+    if (cleanup.working()) {
+        if (key == '\b' || key == 96 || key == '\t' || key == 's') cleanup.cancel = true;
+        return;
+    }
+    if (cleanup.step == Cleanup::Done) {
+        if (key) closeCleanup("CLEANUP FINISHED");
+        return;
+    }
+    if (cleanup.step != Cleanup::Preview) return;
+    if (key == ';' || key == ',' || key == '.' || key == '/') {
+        if (cleanup.prompt.input(millis(), 0, false, false) == controls::Choice::Wait) {
+            cleanup.processed = ui_menu_move(cleanup.processed, key == ';' || key == ',' ? -1 : 1,
+                                            cleanup.count);
+            cleanup.prompt.arm(millis());
+            return;
+        }
+        closeCleanup("TIMED OUT / NO FILES REMOVED");
+        return;
+    }
+    auto choice = cleanup.prompt.input(millis(), key, keyboardShiftPressed, false);
+    if (choice == controls::Choice::Wait) return;
+    if (choice != controls::Choice::Accept || !stableList() || !cleanup.count) {
+        closeCleanup(choice == controls::Choice::Expired ? "TIMED OUT / NO FILES REMOVED" :
+                                                         "CANCELLED / NO FILES REMOVED");
+        return;
+    }
+    cleanup.processed = 0;
+    cleanup.step = Cleanup::Removing;
+}
+
+bool yieldCleanup() {
+    serviceBusyWork(false);
+    serviceButtons();
+    return !cleanup.cancel && maintenanceReady();
+}
+
+void serviceCleanup() {
+    if (cleanup.step == Cleanup::Preview) {
+        handleCleanupKey(0);
+        return;
+    }
+    if (!cleanup.working()) return;
+    lastUserInputMs = millis();
+    if (!stableList()) cleanup.cancel = true;
+    if (cleanup.step == Cleanup::Scanning) {
+        if (cleanup.cancel) {
+            closeCleanup("CANCELLED / NO FILES REMOVED");
+            return;
+        }
+        File entry;
+        if (cleanup.count < cleanup.capacity) entry = cleanup.dir.openNextFile();
+        if (!entry) {
+            cleanup.dir.close();
+            if (!cleanup.count) {
+                closeCleanup("NO VERIFIED FILES / ALL KEPT");
+                return;
+            }
+            cleanup.step = Cleanup::Preview;
+            cleanup.prompt.arm(millis());
+            invalidateUi();
+            refreshUi(true);
+            return;
+        }
+        const String path = entry.isDirectory() ? String() : entryPath("/wardrive", entry.name());
+        entry.close();
+        if (!storageLogPath(path)) return;
+        ++cleanup.checked;
+        auto &item = cleanup.items[cleanup.count];
+        if (safeCleanup::inspect(SD, path.c_str(), item, yieldCleanup, WDG_MESH_BATCH_RECORDS)) {
+            cleanup.bytes += item.file.size;
+            ++cleanup.count;
+        }
+        return;
+    }
+    if (cleanup.cancel || cleanup.processed == cleanup.count) {
+        finishCleanup();
+        return;
+    }
+    const auto result = safeCleanup::removeVerified(SD, cleanup.items[cleanup.processed],
+                                                    yieldCleanup, WDG_MESH_BATCH_RECORDS);
+    ++cleanup.processed;
+    if (result == safeCleanup::Removal::Removed || result == safeCleanup::Removal::ReceiptLeft)
+        ++cleanup.removed;
+    if (result == safeCleanup::Removal::ReceiptLeft) ++cleanup.receiptsLeft;
+    if (result == safeCleanup::Removal::Failed) ++cleanup.failed;
+    // Stop on an SD error. A changed candidate is simply left in place.
+    if (cleanup.processed == cleanup.count || cleanup.cancel || cleanup.failed || cleanup.receiptsLeft)
+        finishCleanup();
+}
+
+void drawCleanup() {
+    if (cleanup.step == Cleanup::Preview) {
+        advText(5, 22, "CLEAN SENT FILES?", COLOR_ORANGE, 2);
+        advText(5, 44, String(cleanup.count) + " logs + receipts   " +
+                static_cast<uint32_t>(cleanup.bytes / 1024) + " KiB", COLOR_WHITE);
+        advText(5, 58, String("Review ") + (cleanup.processed + 1) + "/" + cleanup.count +
+                "   Arrows browse", COLOR_CYAN);
+        advText(5, 72, fileNameFromPath(cleanup.items[cleanup.processed].path), COLOR_WHITE);
+        advText(5, 88, "Only verified sent or duplicate logs.", COLOR_TEXT_WARM);
+        advText(5, 102, cleanup.count == cleanup.capacity ? "Batch full / repeat for more" :
+                "Pending and uncertain files stay.", COLOR_TEXT_WARM);
+        advText(5, 121, "ENTER remove batch   BACK cancel", COLOR_ORANGE);
+    } else if (cleanup.step == Cleanup::Done) {
+        bool problem = cleanup.failed || cleanup.receiptsLeft;
+        advText(5, 23, problem ? "CHECK SD" : cleanup.cancel ? "STOPPED" : "CLEANUP DONE",
+                problem ? COLOR_ORANGE : COLOR_CYAN, 2);
+        advText(5, 50, String("Removed ") + cleanup.removed + " of " + cleanup.count, COLOR_WHITE);
+        advText(5, 67, String("Kept or skipped ") + (cleanup.count - cleanup.removed - cleanup.failed),
+                COLOR_WHITE);
+        advText(5, 84, String("Errors ") + cleanup.failed + "   Receipts left " + cleanup.receiptsLeft,
+                problem ? COLOR_ORANGE : COLOR_TEXT_WARM);
+        advText(5, 102, "Files outside the batch stayed put.", COLOR_TEXT_WARM);
+        advText(5, 121, "ENTER files", COLOR_CYAN);
+    } else {
+        const bool scan = cleanup.step == Cleanup::Scanning;
+        advText(5, 24, scan ? "CHECKING RECEIPTS" : "CHECK AND REMOVE", COLOR_CYAN, 2);
+        advText(5, 55, scan ? String("Logs checked ") + cleanup.checked :
+                String("Checked ") + cleanup.processed + "/" + cleanup.count, COLOR_WHITE);
+        advText(5, 73, scan ? String("Eligible ") + cleanup.count :
+                String("Removed ") + cleanup.removed, COLOR_WHITE);
+        advText(5, 97, scan ? "Review before removing anything." : "Keep SD inserted.", COLOR_TEXT_WARM);
+        advText(5, 121, "BACK stop", COLOR_ORANGE);
+    }
 }
 
 bool clientWriteAll(WiFiClientSecure &client, const uint8_t *data, size_t size) {
@@ -5241,9 +5463,9 @@ LinkConfig loadLinkConfig() {
         }
     }
 
-    Serial.printf("Link config ssid_source=%s password_source=%s password_len=%u api_key_source=%s "
+    Serial.printf("Link config ssid_source=%s password_source=%s api_key_source=%s "
                   "api_key_present=%s sd_override=%s\n",
-                  ssidSource, passwordSource, static_cast<unsigned>(config.password.length()),
+                  ssidSource, passwordSource,
                   apiKeySource, config.apiKey.length() ? "yes" : "no",
                   ALLOW_SD_LINK_CONFIG ? "enabled" : "disabled");
     return config;
@@ -5914,7 +6136,7 @@ void prepareForUpload() {
     meshRadioSuspend();
     stopCaptureScan();
     shutdownBleScanner();
-    if (logFile) {
+    if (localLogActive) {
         finalizeActiveLogFile();
     }
     closeTripMeshLog();
@@ -5927,8 +6149,6 @@ void uploadPendingWdgFiles() {
     uploadMode = true;
     uploadCancelRequested = false;
     uploadTotals = {};
-    uploadDeleteCount = 0;
-    uploadDeleteFailCount = 0;
     uploadLastHttpStatus = 0;
     uploadStatusText = "START";
     setScreen(SCREEN_UPLOADS);
@@ -5960,22 +6180,16 @@ void uploadPendingWdgFiles() {
 
     prepareForUpload();
     UploadQueueStats queueStats;
-    size_t pendingCount = collectPendingWdgFiles(queueStats, AUTO_DELETE_UPLOADED_CSV);
-    uploadDeleteCount += queueStats.cleaned;
-    uploadDeleteFailCount += queueStats.cleanupFailed;
-    Serial.printf("WDG upload plan csv=%lu mesh=%lu pending=%lu uploaded=%lu cleaned=%lu "
-                  "cleanup_failed=%lu empty=%lu review=%lu overflow=%lu "
-                  "cleanup_overflow=%lu check=%lu local_skips=%lu\n",
+    size_t pendingCount = collectPendingWdgFiles(queueStats);
+    Serial.printf("WDG upload plan csv=%lu mesh=%lu pending=%lu uploaded=%lu "
+                  "empty=%lu review=%lu overflow=%lu check=%lu local_skips=%lu\n",
                   static_cast<unsigned long>(queueStats.csvFiles),
                   static_cast<unsigned long>(queueStats.meshFiles),
                   static_cast<unsigned long>(queueStats.pending),
                   static_cast<unsigned long>(queueStats.uploaded),
-                  static_cast<unsigned long>(queueStats.cleaned),
-                  static_cast<unsigned long>(queueStats.cleanupFailed),
                   static_cast<unsigned long>(queueStats.headerOnly),
                   static_cast<unsigned long>(queueStats.review),
                   static_cast<unsigned long>(queueStats.overflow),
-                  static_cast<unsigned long>(queueStats.cleanupOverflow),
                   static_cast<unsigned long>(queueStats.check),
                   static_cast<unsigned long>(queueStats.skipped));
     if (uploadCancelRequested) {
@@ -5995,8 +6209,7 @@ void uploadPendingWdgFiles() {
         uploadState = queueStats.check ? UPLOAD_ERROR : UPLOAD_DONE;
         uploadStatusText = queueStats.check ? "CHECK SD"
                          : queueStats.review ? "REVIEW FILES"
-                         : uploadDeleteFailCount ? "KEPT"
-                         : queueStats.cleanupOverflow ? "MORE" : "NOTHING NEW";
+                         : "NOTHING NEW";
         setStorageNotice(uploadStatusText);
         uploadRunning = false;
         uploadMode = false;
@@ -6041,7 +6254,7 @@ void uploadPendingWdgFiles() {
     }
 
     bool cancelled = uploadCancelRequested;
-    bool moreFilesRemain = queueStats.overflow || queueStats.cleanupOverflow;
+    bool moreFilesRemain = queueStats.overflow;
     uploadState = !cancelled && (uploadTotals.failed || queueStats.check) ? UPLOAD_ERROR
                                                                         : UPLOAD_DONE;
     if (cancelled)
@@ -6054,8 +6267,6 @@ void uploadPendingWdgFiles() {
         uploadStatusText = "SOME FAILED";
     else if (queueStats.review)
         uploadStatusText = "REVIEW FILES";
-    else if (uploadDeleteFailCount)
-        uploadStatusText = "DELETE FAILED";
     else
         uploadStatusText = moreFilesRemain ? "MORE" : "DONE";
     setStorageNotice(uploadStatusText);
@@ -6118,7 +6329,7 @@ void pauseForSerialDump() {
     wardriveManualPaused = true;
     meshRadioSuspend();
     stopCaptureScan();
-    if (logFile) {
+    if (localLogActive) {
         finalizeActiveLogFile();
     }
     closeTripMeshLog();
@@ -6387,9 +6598,6 @@ LogStats readLogStats() {
     if (!sdReady) {
         return stats;
     }
-    if (logFile) {
-        flushLogIfDue(true);
-    }
 
     File dir = SD.open("/wardrive");
     if (!dir || !dir.isDirectory()) {
@@ -6434,7 +6642,7 @@ void printSdLogSummary() {
         return;
     }
 
-    if (logFile) {
+    if (localLogActive) {
         Serial.printf("active_log=%s observations=%lu\n", logPath.c_str(),
                       static_cast<unsigned long>(observationCount));
     }
@@ -6489,7 +6697,7 @@ void printDiagnostics(const String &command) {
         const char *reason = usbReport::blocked(
             wardriveStarted || trips.live(),
             trips.finishing() || advNodeWritesPending(),
-            job.active || confirmNodeUpdate || (activeScreen == SCREEN_STORAGE && storageActionMode) ||
+            job.active || confirmNodeUpdate || cleanup.active() || filePrompt.open || forgetPrompt.open ||
             uploadRequested || uploadRunning || uploadMode);
         if (reason) {
             out.print("ADV_REPORT error=%s", reason);
@@ -6512,6 +6720,11 @@ void printDiagnostics(const String &command) {
 void maintenanceCommand(const String &command) {
     if (command == "REPORT" || command == "TRIP" || command == "HW" || command == "NODE_STATUS") {
         printDiagnostics(command);
+        return;
+    }
+    if ((cleanup.active() || filePrompt.open || forgetPrompt.open || showRecovery ||
+         keyLock.locked) && command != "STATUS") {
+        USB_CONSOLE.println("Review ADV screen or unlock first");
         return;
     }
     if (advNodesUpdateStatus().active && command != "STATUS") {
@@ -6594,6 +6807,7 @@ void maintenanceCommand(const String &command) {
         bool ok = SD.formatCard();
         SD.end();
         sdReady = false;
+        clearSettingsCache();
         trips.clear();
         if (ok)
             initStorage();
@@ -6622,7 +6836,7 @@ void maintenanceCommand(const String &command) {
         auto nodeUpdate = advNodesUpdateStatus();
         uint32_t apRate =
             trips.live() && trip.startedMs
-                ? ui_rate_per_minute(totalApCount - trip.startAp, millis() - trip.startedMs)
+                ? ui_rate_per_minute(totalApCount, millis() - trip.startedMs)
                 : 0;
         Serial.printf(
             "ADV_STATUS keyboard=%u sd=%u sd_error=%u fix=%u sats=%d mode=%s recording=%u "
@@ -6673,7 +6887,8 @@ void handleSerialCommands() {
         }
         // Drain conflicting single-key commands instead of replaying a reboot,
         // SD operation or upload once the node job has finished.
-        if (advNodesUpdateStatus().active || confirmNodeUpdate) continue;
+        if (advNodesUpdateStatus().active || confirmNodeUpdate || cleanup.active() ||
+            filePrompt.open || forgetPrompt.open || showRecovery || keyLock.locked) continue;
         if (command == 'L' || command == 'l') {
             printSdLogSummary();
         } else if (command == 'G' || command == 'g') {
@@ -6704,7 +6919,7 @@ void handleSerialCommands() {
                 continue;
             }
             Serial.println("--- SD REINIT ---");
-            if (logFile) {
+            if (localLogActive) {
                 finalizeActiveLogFile();
             }
             Serial.println("SD REINIT rebooting for a clean mount");
@@ -6761,18 +6976,26 @@ void setup() {
     advNodesInit();
     Serial.printf(
         "Capture profile=AP/BT switchable default=%s wifi_dwell_ms=%lu wifi_channels=%u "
-        "wifi_slice=%u/%luus wifi_watchdog_ms=%lu ble_duration_s=%lu rollover=%lu flush_ms=%lu "
-        "flush_rows=%u\n",
+        "wifi_slice=%u/%luus wifi_watchdog_ms=%lu ble_duration_s=%lu rollover=%lu csv=readback\n",
         captureModeName(captureMode), static_cast<unsigned long>(WIFI_MAX_MS_PER_CHANNEL),
         static_cast<unsigned int>(sizeof(CAPTURE_CHANNEL_PLAN) / sizeof(CAPTURE_CHANNEL_PLAN[0])),
         WIFI_RESULTS_PER_LOOP, static_cast<unsigned long>(WIFI_RESULT_SLICE_BUDGET_US),
         static_cast<unsigned long>(WIFI_SCAN_WATCHDOG_MS),
         static_cast<unsigned long>(BLE_SCAN_DURATION_SECONDS),
-        static_cast<unsigned long>(LOG_ROLLOVER_COUNT),
-        static_cast<unsigned long>(LOG_FLUSH_INTERVAL_MS), LOG_FLUSH_ROW_BATCH);
+        static_cast<unsigned long>(LOG_ROLLOVER_COUNT));
     // Use the mount and capacity check already performed by initStorage().
     // Leave the full storage test and recovery to T or R.
     if (!sdReady) lastCheck = drive::Check::NoCard;
+    switch (esp_reset_reason()) {
+    case ESP_RST_BROWNOUT: resetCause = controls::Reset::Power; break;
+    case ESP_RST_INT_WDT:
+    case ESP_RST_TASK_WDT:
+    case ESP_RST_WDT: resetCause = controls::Reset::Watchdog; break;
+    case ESP_RST_PANIC: resetCause = controls::Reset::Fault; break;
+    default: resetCause = controls::Reset::Normal; break;
+    }
+    showRecovery = controls::review(resetCause, trips.interrupted(), trips.historyError(),
+                                    settingsRecoveryError);
     showDriveCheck = bootCheck = true;
     refreshUi(true);
 }
@@ -6784,6 +7007,9 @@ void loop() {
     handleSerialCommands();
     serviceG0Button();
     serviceButtons();
+    if (forgetPrompt.open) handleForget(0);
+    if (filePrompt.open) handleFilePrompt(0);
+    if (cleanup.active()) serviceCleanup();
     serviceScreenSaver();
     if (scanRunning && advNodesStatus().enabled && !advNodesCanScan(0))
         stopCaptureScan();
@@ -6795,7 +7021,7 @@ void loop() {
     finishNodeMaintenance();
     serviceTripAlerts();
     serviceUploadRequest();
-    if (!uploadRunning && !uploadMode) {
+    if (!uploadRunning && !uploadMode && !cleanup.active()) {
         serviceStorageFileIndex();
     }
     serviceNodeAutoDetect();
@@ -6846,9 +7072,6 @@ void loop() {
     }
     updateDiscoLed();
     refreshUi();
-    if (!bleResultsProcessing && !wifiResultsProcessing) {
-        flushLogIfDue();
-    }
     if (millis() - lastSerialHelpMs > 60000) {
         lastSerialHelpMs = millis();
         Serial.println(

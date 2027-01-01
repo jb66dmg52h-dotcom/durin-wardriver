@@ -1,19 +1,44 @@
-# Cardputer ADV 1.1 and C5 nodes
+# Cardputer ADV 1.2 review build and C5 nodes
 
-[Quick guide](../../docs/adv-110.md) · [Install 1.1](../../docs/releases.md) · [First-time pairing](../../docs/build-and-provision.md)
+[1.2 guide](../../docs/adv-120.md) · [Install 1.1](../../docs/releases.md) · [First-time pairing](../../docs/build-and-provision.md)
+
+Public downloads and the current cluster test stay on **1.1**.
+The separate [browser installer](../../docs/installer.md) builds from
+the verified ADV package during branch checks. It leaves C5s alone.
 
 ## Operation
 
+On 1.2, **RESTART REVIEW** appears for an interrupted trip, a problematic
+stored summary, an unresolved settings recovery or a detected fault reset.
+Use **8** to review totals, **T** for a storage check or **1** to dismiss.
+The ADV stays stopped until you deliberately start a new trip.
+
+**Shift+L** locks Home, including G0. Release Shift and press the same
+combination to unlock. The lock clears on restart. In **6 Settings**,
+**DISPLAY** cycles Day, Dim and Night. Night keeps the totals visible
+without animation. Dim and Night suspend RGB. Day restores the LED choice.
+Use **CONFIG** for a settings backup and **Shift+Enter** to restore. On
+**FORGET**, review the affected SD files and use **Shift+Enter** only
+to confirm removal of sign-in details and the backup. Read the
+[settings recovery notes](../../docs/storage.md#settings-recovery).
+
 On **1 Home**, the large counter is the current trip while recording.
-When stopped, the last saved or recovered trip is labeled **LAST**.
+After a clean stop, review the result on **8**. Home shows **STOPPED**
+with zeroes for the next trip. A save problem keeps **LAST** totals and
+the warning visible. A successful **R** from Trip Stats or Home resets the
+live dashboard, per-peer totals and USB trip counters together. It preserves
+the earlier trip in history. A failed storage check leaves the totals alone.
 **INCL NODE AP** is part of the AP total. The other column shows the
 other mode, logged MeshCore messages, local duplicates, total CSV rows,
-GPS coverage and closed ADV files. The moving line pulses on increases
+GPS coverage and CSVs with confirmed rows. The cluster CSV counts once
+even when the first node write finishes after Stop. Mesh logs are separate. The moving line pulses on increases
 in the CSV total. It stays still during write warnings or when the
 buffered display is unavailable. Counts remain exact. On Home, **GPS ROWS** measures
 position coverage across all saved CSV rows. **GPS FIX** shows the current
 status. **PAIRED** shows configured boards while the link is idle.
-**2 Nodes** shows individual links. C5 remains at 0.4.2.
+**2 Nodes** shows each peer's link and confirmed trip rows. **Enter** shows
+reports and transport counters. See [AUX and LOST](../../docs/node-ota.md#what-aux-and-lost-mean)
+for the optional fifth peer. C5 remains at 0.4.2.
 
 The ADV boots stopped and shows the existing SD mount result, paired or
 online nodes, GPS, power and any recent trip warning. Press **1** to
@@ -87,9 +112,11 @@ or summary failure with or without successful row writes respectively.
 If the summary is unconfirmed, copy the totals before restarting. A
 **CHECK HISTORY** warning can relate to an older archive entry.
 [USB reports](../../docs/adv-052.md#copy-totals-over-usb) keep their original
-field names. The ADV reopens closed local CSV and MeshCore logs to check each size
-against the bytes written. This cannot guarantee the card will survive
-a later failure.
+field names. Each local CSV append checks its starting offset, write,
+sync, close, final length and exact appended bytes. The ADV reopens local
+CSV and MeshCore logs to check final size again on close. Any ambiguous
+local CSV write freezes the file until Stop. There is no blind retry.
+File or media damage after verification remains possible.
 
 In **6 Settings**, toggle **TRIP BEEP** with **Enter**. It defaults off
 and replaces the immediate disconnect sound. It uses `/trip_beep.txt`
@@ -101,8 +128,12 @@ count. Each warning sounds at most once per trip. MeshCore and Axon
 sounds use their existing controls.
 
 On **4 Files**, use **;** or **,** for the previous item and **.** or
-**/** for the next. **U** uploads and **D** deletes after Enter confirms.
-Tab cancels. **E** flushes and unmounts. Always eject before removing the card.
+**/** for the next. **U**, then **Enter**, uploads one file. **D**, then
+**Shift+Enter**, removes one file even if unsent. **Shift+D** previews
+[verified cleanup](../../docs/storage.md#cleanup-in-12) on 1.2. **Enter**
+removes the batch. **Backspace** cancels the prompt. On 1.1 the same
+shortcut opens Delete All. **E** flushes and unmounts. Always eject
+before removing the card.
 
 While stopped, press **H** to open the selected file's history. **V** checks
 an eligible held CSV online. **S** cancels the check. Press **H** to go back.

@@ -249,6 +249,78 @@ void meshOnlySave() {
     assert(!strcmp(drivePanel::result(result).title, "PARTIALLY SAVED"));
 }
 
+void confirmedFilesOnly() {
+    Card card;
+    Trips trip;
+    trip.mount(card);
+    trip.begin(card, {});
+    // A short local log and a separately journaled cluster log. Additional
+    // unverified writes must leave the previous counts untouched.
+    trip.file();
+    for (unsigned i = 0; i < 11; ++i) trip.row(Row::Wifi, true);
+    trip.writeFailed();
+    for (unsigned i = 0; i < 129; ++i) trip.clusterRow();
+    trip.stop({163000, 0, 0, 0});
+    trip.service(card, {}, false);
+    trip.mount(card);
+    auto r = trip.report({});
+    assert(r.values.ap == 140 && r.values.rows == 140 && r.values.nodes == 129);
+    assert(r.values.gpsRows == 140 && r.values.files == 2 && r.values.writeError);
+    assert(!strcmp(drivePanel::result(r).title, "PARTIALLY SAVED"));
+
+    trip.begin(card, {});
+    trip.stop({1000, 0, 0, 0});
+    trip.clusterRow();
+    trip.clusterRow();
+    trip.service(card, {}, false);
+    trip.clusterRow(); // late traffic outside the trip
+    r = trip.report({});
+    assert(r.values.rows == 2 && r.values.files == 1 && !r.values.writeError);
+}
+
+void freshAfterStop() {
+    // Previous trips, a nonzero counter baseline and late node completions
+    // must never become the next recording's live totals.
+    Card card;
+    Trips t;
+    t.begin(card, {});
+    t.stop({1000, 0, 0, 0});
+    t.service(card, {}, false);
+    t.begin(card, {2000, 100, 220, 0});
+    t.row(Row::Wifi, true);
+    t.row(Row::Bluetooth, false);
+    t.file();
+    t.writeFailed();
+    t.stop({5100, 102, 242, 34});
+    t.service(card, {}, true);
+    t.begin(card, {}); // Still draining, start is not admitted.
+    assert(t.finishing() && t.report({}).values.rows == 2);
+    t.clusterRow();
+    t.service(card, {}, false);
+    const auto old = t.report({});
+    assert(old.values.writeError && old.values.rows == 3 && old.values.files == 2);
+    assert(old.values.mesh == 2 && old.values.duplicates == 22);
+    t.browse(true);
+    assert(t.report({}).slot == 2);
+    const Sample next{10000, 124, 452, 0};
+    t.begin(card, next);
+    auto fresh = t.report(next);
+    assert(fresh.state == State::Live && fresh.slot == 1 && !fresh.historyError);
+    const auto &v = fresh.values;
+    assert(!v.ap && !v.nodes && !v.bt && !v.rows && !v.gpsRows && !v.files);
+    assert(!v.mesh && !v.duplicates && !v.seconds && !v.meters && !v.writeError);
+    t.clusterRow();
+    t.stop({11000, 125, 455, 7});
+    t.service(card, {}, false);
+    t.mount(card);
+    const auto now = t.report({}).values;
+    assert(now.ap == 1 && now.nodes == 1 && now.files == 1 && now.rows == 1);
+    assert(now.mesh == 1 && now.duplicates == 3 && now.meters == 7 && !now.writeError);
+    t.browse(true);
+    const auto prior = t.report({}).values;
+    assert(prior.rows == 3 && prior.duplicates == 22 && prior.writeError);
+}
+
 void reportBounds() {
     Report r;
     auto &s = r.values;
@@ -269,6 +341,8 @@ int main() {
     closedFiles();
     saveLabels();
     meshOnlySave();
+    confirmedFilesOnly();
+    freshAfterStop();
     reportBounds();
     puts("Trip sessions PASS: rollover, late writes, recovery, navigation, storage faults, USB fields");
 }

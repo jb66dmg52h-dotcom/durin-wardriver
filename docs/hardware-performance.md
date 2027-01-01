@@ -4,6 +4,64 @@ For everyday use, see the [1.1 quick guide](adv-110.md). The checks below
 are optional bench procedures. Physical validation of ADV 1.1 on an
 assembled cluster remains open.
 
+## ADV 1.2 bench checks
+
+Keep the current 1.1 cluster test separate. Use a spare ADV and a backed-up
+card with disposable settings and logs. Mark each step as passed, failed
+or skipped. Do not send credentials, raw logs or card images.
+
+1. **Reconcile a save.** On a controlled bench, use a fresh spare card.
+   Check the local CSV and the cluster CSV separately after stopping,
+   waiting for **FINISHING**, ejecting and backing up the card. Exclude
+   the two header lines in each CSV. Count data records with a CSV reader.
+   Compare the sum to **CSV ROWS**. Check **FILES** against CSVs with
+   confirmed rows and **NODE AP** against the node total. Legacy peer
+   rows can be stored locally. Mesh records are separate. Keep any
+   unrenamed numbered CSV and record the exact error on **8**. Check
+   the same totals again after a normal restart. On a slow card, record
+   the maximum write time and check the response to Stop and page keys.
+2. **Lock and sleep.** Press **Shift+L** on Home. Try S, Space, Opt, G0 and
+   a page number. The trip state and page should stay put. Release Shift,
+   sleep and wake, then unlock with **Shift+L**. Check a deliberate stop
+   while unlocked. Test the first G0 press from sleep.
+3. **Brightness.** Cycle Day, Dim and Night. Check readability, RGB off
+   in both reduced levels, motion off in Night and readable alerts. Try
+   sleep, wake, normal restart and a return to Day. Watch for flicker, a
+   stuck display or loss of the configured LED mode.
+4. **Restart review.** Test normal restart and an interrupted session
+   with a saved checkpoint on the spare card. The latter should prompt
+   for review and identify the latest verified checkpoint. Check **8**
+   against the saved summary. G0 and R must stay blocked during review.
+5. **Settings.** Use dummy credentials. Save a backup, change brightness,
+   restore and restart. Try a valid older backup and an invalid value.
+   With power off, stage a valid old setting as its `.bak` and an
+   interrupted replacement under its original name. The old value should
+   return. Test cancellation and expiry of **FORGET** before confirming it.
+   Check the files and reboot. Preferences and pairing must stay intact.
+6. **Cleanup.** Only on 1.2, use disposable logs with trusted test receipts.
+   Include queued, incomplete, stale and unverifiable cases. Check **Shift+D**,
+   browse names, cancel, let the prompt expire, then confirm a small batch.
+   Verify the remaining file contents and trip summaries independently.
+   Test **D** separately on an expendable file. Plain Enter must cancel it.
+7. **C5 advice.** Check **I** with one paired node off and then powered.
+   Confirm the selected row's status and advice. Opening and cancelling
+   **U** must leave every board unchanged. No OTA update is required.
+8. **Auxiliary peer.** If N5 is configured, check **AUX**, last contact
+   time, reports and saved rows in Details. Check that a quiet peer
+   changes to **LOST** without erasing saved totals. Check that the next
+   Start clears the per-trip values. Compare the [C6 and ADV screens](node-ota.md#what-aux-and-lost-mean)
+   during recording and again after Stop. Note the last local result.
+   Leave the C6 firmware unchanged.
+9. **Two trips without rebooting.** After a clean save, press Enter.
+   Home should be stopped at zero. Start directly from Trip Stats with
+   **R** and check Home, USB status and per-node counters before new rows.
+   Stop again and use **8** to confirm both summaries. Repeat with a
+   failed storage check. The warning and previous totals must survive.
+10. **Offline installer.** Use the [installer steps](installer.md) with a
+   compatible, backed-up spare. Check port cancellation and disconnect
+   before confirming. On success check boot version, pairing and settings.
+   Do not install on an unknown partition layout.
+
 ## ADV 1.1 screen checks
 
 Use a spare card and a controlled bench setup. No live upload is needed.
@@ -84,7 +142,11 @@ The [Cardputer ADV pinout](https://docs.m5stack.com/en/core/Cardputer-Adv)
 places a 240 × 135 LCD on a separate SPI bus and shares GPIO38 between
 backlight control and RGB power. Keep the existing 20 MHz display clock.
 Stop LED writes with the screen asleep and avoid repeating a steady color.
-Avoid PWM on the shared supply without checking the actual board.
+For the 1.2 review build, Day keeps the existing steady output. Dim and
+Night use the [M5GFX ADV backlight frequency](https://github.com/m5stack/M5GFX/blob/master/src/board_detect/m5/generated/esp32s3_board_data.hpp#L948-L975)
+of 256 Hz with 8-bit duties of 112 and 32. The firmware blanks RGB before
+switching to PWM and returns to steady full brightness if setup fails.
+Verify the shared supply on an actual board before release.
 
 The pinned [Arduino_GFX indexed canvas](https://github.com/moononournation/Arduino_GFX/blob/00dcd6842c4fe10026468dee83511a4e8bfff50a/src/canvas/Arduino_Canvas_Indexed.cpp)
 sends the whole image on flush. That is 64,800 RGB565 pixel bytes per

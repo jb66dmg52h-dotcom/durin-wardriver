@@ -1,5 +1,65 @@
 # Updating a paired C5 cluster
 
+## Read the 1.2 status guide
+
+The [ADV 1.2 branch](adv-120.md) retains C5 0.4.2 and the existing OTA
+protocol. On **2 Nodes** select a row, press **I** while stopped and wait
+for results. A check reads firmware information without writing an image.
+
+| Selected node | Next step |
+| --- | --- |
+| MATCH | Leave the node in place. |
+| OTHER | Check its version and origin. A different build can have the same version. **U** shows a review prompt. |
+| LEGACY | Review the older node's compatibility before considering an update. |
+| OFFLINE or FAILED | Check power, pairing and the link. Press **I** to check again. |
+| UNKNOWN | Boot remains unconfirmed. Leave power connected and repeat **I**. |
+| AUX | Optional peer. Open details for its last contact and trip rows. No C5 update is offered. |
+
+**U** targets the selected base node. **A** shows a separate group prompt.
+Confirm only the intended target on the ADV. Check the recovery steps below
+before updating any node. Working 0.4.2 nodes can stay as they are.
+
+## What AUX and LOST mean
+
+**AUX** describes the fifth peer's role. It is excluded from C5 inventory
+and OTA. The ADV can still receive compatible reports from it. A separate
+standalone logger does not automatically become a compatible Durin peer.
+
+**2 Nodes** shows saved rows per peer since the last Start in this boot.
+Choose N5 and press **Enter**. Compare **Trip reports** and **Trip rows
+saved**. Retries and duplicates can cause the first number to be higher.
+Only confirmed rows increase the second. An auxiliary peer can send
+status messages without any rows. **WAIT** means there has been no valid
+contact since the link started. **LOST** means a previously heard peer
+has been quiet for at least six seconds. **IDLE** means the link is off.
+
+### Standalone ESP32-C6 with Durin Node 5 support
+
+Compare the two screens at the same time during a parked AP-mode test.
+The ADV only responds to normal N5 check-ins during an active AP trip.
+A photo after Stop cannot tell you if N5 contributed earlier. The C6
+screen can still show a link briefly after the ADV shows **LOST**.
+
+| C6 cluster screen | What to check |
+| --- | --- |
+| **SOLO** | Auto Join is off. The standalone is working independently. |
+| **AWAIT ADV SETUP** | The C6 has no usable pairing. Check the intended pairing privately. |
+| **SEARCHING ADV** | Confirm both devices are in AP mode, the ADV says **RECORDING** and neither device is uploading. |
+| **NODE MODE** | Check **2 Nodes → N5 → Enter** on the ADV for reports, saved rows and the last result. |
+
+On the C6, **RX** counts receipts, **Q** queued replies, **S** saved
+replies, **D** duplicates and **N** negative replies. These are counters
+on the standalone. Compare their changes during a trip with the ADV
+display. Queued replies and retries can repeat. On the ADV, **Last report**
+distinguishes a pending write, a confirmed save, a duplicate, no matching
+GPS fix, a busy writer or an SD error. A matching GPS fix must cover the
+observation time. A fix at the time of review does not establish this.
+
+Record the status words and counter changes only. Keep pairing data,
+identifiers, coordinates and logs private. Leave the C6 firmware in place.
+The base C5 detail screen retains cumulative transport counters. They are
+separate from trip totals and SD errors.
+
 ## Routine updates over the air
 
 If you already use Durin OTA, install **only** `durin-cardputer-adv.zip`

@@ -215,10 +215,53 @@ static void checkNodePanel() {
     d.queueDrops = d.sendErrors = d.discarded = UINT32_MAX;
     strcpy(d.info.version, "0.4.2-long-version-for-testing");
     d.firmware = NodeFirmware::Unconfirmed;
+    d.tripSaved = UINT32_MAX;
     nodePanel::row(line, d, false, true);
     assert(strstr(line, "UP") && strstr(line, "0.4.2") && strstr(line, "UNKNOWN"));
-    assert(nodePanel::warning(d) && strlen(line) <= 38 && strstr(line, "999+"));
-    puts("Node panel PASS: target parsing, missing health, long version, saturated errors");
+    assert(nodePanel::warning(d) && strlen(line) <= 38 && strstr(line, "4294967295"));
+    assert(strstr(nodePanel::guide(d, false, false), "unconfirmed"));
+    assert(strstr(nodePanel::guide(d, false, true), "Reading"));
+    assert(strstr(nodePanel::guide(d, true, false), "stop"));
+    for (unsigned i = 0; i <= static_cast<unsigned>(NodeFirmware::Auxiliary); ++i) {
+        d.firmware = static_cast<NodeFirmware>(i);
+        const auto *tip = nodePanel::guide(d, false, false);
+        assert(*tip && strlen(tip) <= 38);
+        if (d.firmware == NodeFirmware::Different) assert(strstr(tip, "Other build"));
+        if (d.firmware == NodeFirmware::Current) assert(strstr(tip, "no update"));
+        if (d.firmware == NodeFirmware::Failed) assert(strstr(tip, "retry"));
+        d.node = 5;
+        assert(strstr(nodePanel::guide(d, false, false, false), "no C5"));
+        d.node = 4;
+    }
+    d = {};
+    d.node = 5;
+    d.firmware = NodeFirmware::Auxiliary;
+    d.ageMs = UINT32_MAX;
+    assert(strstr(nodePanel::guide(d, false, false), "No contact"));
+    assert(!strcmp(nodePanel::link(d, true), "WAIT"));
+    d.ageMs = 7600;
+    assert(strstr(nodePanel::guide(d, true, false), "quiet"));
+    nodePanel::row(line, d, true, true);
+    assert(strstr(line, "LOST") && strstr(line, "AUX"));
+    d.ageMs = 500;
+    d.online = true;
+    assert(strstr(nodePanel::guide(d, true, false), "no row reports"));
+    d.batches = 1; // Prior link statistics never stand in for this trip.
+    assert(strstr(nodePanel::guide(d, true, false), "NODE MODE"));
+    assert(strstr(nodePanel::lastResult(d), "No row reports"));
+    const char *results[] = {"", "waiting", "saved", "duplicate", "GPS", "SD error", "busy"};
+    for (uint8_t code = CL_QUEUED; code <= CL_WRITER_FULL; ++code) {
+        d.tripOutcome = code;
+        assert(strlen(nodePanel::lastResult(d)) <= 38);
+        assert(strstr(nodePanel::lastResult(d), results[code]));
+    }
+    d.tripReports = 3;
+    assert(strstr(nodePanel::guide(d, true, false), "none saved"));
+    d.tripSaved = 2;
+    assert(strstr(nodePanel::guide(d, true, false), "Rows saved"));
+    nodePanel::row(line, d, true, true);
+    assert(strstr(line, ">N5 UP") && strstr(line, " 2 ") && strstr(line, "AUX"));
+    puts("Node panel PASS: targets, confirmed trip rows, AUX link and guidance");
 }
 
 int main() {
