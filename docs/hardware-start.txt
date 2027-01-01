@@ -4,6 +4,10 @@ Commit @COMMIT@
 Build @BUILD@
 
 This is a pre-release for a bench check. No compilation is required.
+For the viewer alone, ADV 0.52 users can open CLUSTER-HEALTH.html
+without flashing either board. See step 6. For a firmware bench check,
+follow the steps below.
+
 Start with the ADV. The correct C5 app is already inside its firmware.
 Use a spare SD card and keep your known-good firmware and settings.
 
@@ -59,8 +63,7 @@ Use a spare SD card and keep your known-good firmware and settings.
     fifth peer is status only. A new prompt expires after 30 seconds.
     Over USB, !NODE_INFO starts inventory and !NODE_STATUS prints results.
     Only copy the ADV_NODES and ADV_NODE lines for this check.
-    To review them on a computer or phone, open CLUSTER-HEALTH.html
-    locally. Paste the lines into the page. It needs no connection.
+    To compare the results on a computer or phone, see step 6.
 
 4   OPTIONAL OTA ON ONE ACCESSIBLE NODE
 
@@ -87,13 +90,31 @@ Use a spare SD card and keep your known-good firmware and settings.
     only its initial record should stay REVIEW. Keep the log and receipt
     together. Do not press U or V during this check.
 
-6   SEND BACK THE RESULTS
+6   COMPARE REPORTS OFFLINE
+
+    Open CLUSTER-HEALTH.html from the extracted folder in a browser.
+    Choose Try sample to see an example. For your own check, use Clear,
+    paste one snapshot per box and choose Compare. Leave either box
+    empty to review one snapshot. The viewer runs offline.
+
+    Or fill in REPORT.txt and choose Open report. Keep each Before and
+    After heading on a line by itself. Put diagnostic lines below each
+    heading, trips in the trip section and hardware in its own section.
+    Keep node rows with their ADV_NODES header. Put notes elsewhere.
+
+    Select Same ADV boot only for measurements from one uninterrupted
+    boot. Leave it off for the restart test. Clear the viewer when done.
+    It sends nothing and keeps no history. Save comparison creates a
+    local text file only if you choose it.
+
+7   SEND BACK THE RESULTS
 
     Complete REPORT.txt. Record skipped tests honestly. No live WDG
     submission is needed. Do not share raw logs, SSIDs, addresses, keys,
     coordinates, SD contents or credentials. Use the field guide for
     receipt recovery and the OTA guide for any unexpected update result.
 
+    Viewer guide @BASE@/docs/adv-053.md
     Trip guide   @BASE@/docs/adv-052.md
     WDG history  @BASE@/docs/adv-051.md
     Nodes guide  @BASE@/docs/adv-050.md

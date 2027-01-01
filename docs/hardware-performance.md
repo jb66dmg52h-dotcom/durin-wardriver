@@ -81,6 +81,29 @@ serial output can contain private information.
 | `keypad`, `polls`, `errors`, `overflows`, `recoveries` | Ready state, serviced polls, runtime I/O errors, FIFO overflows and successful reinitializations. |
 | `writer`, `inbox` | ADV 0.49 node writer task and receive queue initialization. Use `!CHECK` while stopped to test storage. |
 
+## ADV 0.53 offline comparison check
+
+Extract **CLUSTER-HEALTH.html** and open it locally. The
+[comparison guide](adv-053.md) also applies to ADV 0.52 reports. The
+page needs no board, account or internet connection.
+
+1. Choose **Try sample** on a phone or desktop. Check that labels, units,
+   warnings and both values remain legible. Use **Clear** and check that
+   the sample disappears.
+2. Compare two `ADV_HW` lines from the same boot, or use a single snapshot
+   for review. Choose **Same ADV boot** only if the ADV ran uninterrupted
+   between measurements. Keep the interval and test conditions in your
+   notes. A lower counter after a restart cannot establish an improvement.
+3. If you have a completed **REPORT.txt**, use **Open report**. Compare
+   the two `ADV_TRIP` entries from the normal restart check below. Leave
+   **Same ADV boot** off. Verify the fields against the original lines.
+   Record the actual ADV version and browser in your notes. Keep raw logs out of the handoff.
+
+Run `node tests/test_cluster_health.mjs` and `node tests/test_report_comparison.mjs`
+for the offline viewer tests.
+Run `python tests/test_handoff.py` to verify the handoff includes the
+same HTML file.
+
 ## ADV 0.52 trip summary check
 
 Use the controlled bench setup, a spare SD card and stable power. No

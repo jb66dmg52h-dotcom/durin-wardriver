@@ -4,76 +4,205 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
-<title>Durin · Cluster health</title>
+<title>Durin · Report comparison</title>
 <style>
-:root{color-scheme:dark;--bg:#0a1219;--panel:#111e28;--line:#293d4b;--text:#ecf2f6;--sub:#adc1cb;--ok:#75e3c1;--warn:#ffc575;--cool:#8fcbff}
-*{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--text);font:16px/1.5 system-ui,sans-serif}
-main{max-width:1080px;margin:auto;padding:22px clamp(16px,4vw,50px) 48px}
-header,.row,nav{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
-header{border-bottom:1px solid var(--line);padding-bottom:17px}
-strong{display:flex;align-items:center;font-size:17px;letter-spacing:.18em;gap:10px}
-svg{color:var(--ok)}
-small,.label,code{font:600 12px/1.5 ui-monospace,Consolas,monospace;letter-spacing:.06em;color:var(--sub)}
-code{color:var(--cool);font-size:14px;white-space:nowrap}
-h1{margin:26px 0 2px;font-size:clamp(30px,5vw,42px);letter-spacing:-.04em;line-height:1.2}
-h2{margin:0;font-size:20px;letter-spacing:-.02em}
-p{color:var(--sub);margin:8px 0}
-section{margin-top:24px}
-#inputPanel,article{background:var(--panel);border:1px solid var(--line);border-radius:13px;padding:18px}
-#inputPanel{display:grid;grid-template-columns:1fr 1.15fr;gap:22px}
-ol{margin:10px 0 0;padding-left:22px;font-size:15px;color:var(--sub)}
-li{margin-bottom:6px;padding-left:3px}li::marker{color:var(--ok);font-weight:700}
-textarea{display:block;width:100%;resize:vertical;border:1px solid #405765;background:var(--bg);color:var(--text);padding:12px;border-radius:8px;font:13px/1.5 ui-monospace,Consolas,monospace;margin-bottom:10px}
-textarea::placeholder{color:#8ca4b4}
-button{background:transparent;color:var(--text);font:600 14px system-ui;border:1px solid #46606e;border-radius:8px;padding:9px 14px;cursor:pointer;min-height:42px}
-button:hover{border-color:var(--ok)}
-button:focus-visible,textarea:focus-visible{outline:3px solid var(--cool);outline-offset:3px}
-#review{background:var(--ok);color:#092422;border-color:var(--ok)}
-nav{justify-content:flex-start;gap:8px}
-#status{margin-top:14px;font-size:14px}
-#nodes,#summary{display:grid;gap:12px;margin:14px 0 24px;grid-template-columns:repeat(auto-fit,minmax(min(100%,212px),1fr))}
-#nodes{grid-template-columns:repeat(auto-fit,minmax(min(100%,335px),1fr))}
-#summary>div{border-left:2px solid var(--line);padding-left:12px}
-b{display:block;font-size:19px;overflow-wrap:anywhere}
-.ok{color:var(--ok)}.warn{color:var(--warn)}.cool{color:var(--cool)}
-.tag{font:700 12px ui-monospace,Consolas,monospace;letter-spacing:.04em;border:1px solid currentColor;border-radius:20px;padding:5px 10px}
-dl{margin:10px 0 0;font-size:14px}dl div{display:flex;flex-wrap:wrap;gap:2px 10px;padding:6px 0;border-top:1px solid var(--line)}
-dt{color:var(--sub)}dd{margin-left:auto;text-align:right;overflow-wrap:anywhere}
-footer{color:var(--sub);font-size:13px;padding-top:16px;border-top:1px solid var(--line);margin-top:24px}
-[hidden]{display:none!important}
-@media(max-width:740px){
-#summary{grid-template-columns:repeat(2,minmax(0,1fr));gap:16px 8px}
-#summary>div{padding-left:9px}#summary small{font-size:11px}#summary b{font-size:16px}
-#inputPanel{grid-template-columns:1fr;gap:12px}button{padding:9px 11px}main{padding-top:15px}}
+:root {
+  color-scheme:dark;
+  --bg:#0a1219; --panel:#111e29; --well:#0b161f; --line:#2b4050;
+  --text:#edf4f8; --sub:#adc1ce; --mint:#75e3c1; --blue:#9bccff; --amber:#ffcb83;
+  --mono:ui-monospace,"Cascadia Mono",Consolas,monospace;
+}
+* {box-sizing:border-box}
+[hidden] {display:none!important}
+body {margin:0; background:var(--bg); color:var(--text); font:16px/1.5 system-ui,sans-serif}
+main {width:min(100%,1130px); margin:auto; padding:22px clamp(14px,4vw,48px) 44px}
+header,.row,.actions,.heading,nav,label.caption {display:flex; gap:12px; align-items:center; flex-wrap:wrap}
+header,.row,.heading,label.caption {justify-content:space-between}
+header {padding-bottom:18px; border-bottom:1px solid var(--line)}
+.brand {display:inline-flex; align-items:center; gap:10px; font-size:17px; letter-spacing:.18em}
+.brand svg,.mint {color:var(--mint)}
+.blue {color:var(--blue)}
+small,.eyebrow,code,.source {font:600 12px/1.5 var(--mono); letter-spacing:.05em; color:var(--sub)}
+.source {display:inline-flex; align-items:center; gap:8px; color:var(--mint); text-transform:uppercase}
+.source::before {content:""; width:7px; height:7px; background:currentColor; border-radius:50%}
+code {color:var(--blue); font-size:14px}
+h1,h2,h3,p {margin:0}
+h1,h2,h3 {line-height:1.2; letter-spacing:-.035em; text-wrap:balance}
+h1 {font-size:clamp(29px,4.6vw,43px)}
+h2 {font-size:clamp(24px,3vw,30px)}
+h3 {font-size:19px}
+p,li {color:var(--sub)}
+.heading {margin:30px 0 21px}
+.heading p {margin-top:7px; font-size:15px}
+button {color:var(--text); font:600 14px system-ui; cursor:pointer; border:1px solid #46606e;
+  background:transparent; padding:10px 16px; border-radius:9px; min-height:44px;
+  display:inline-flex; gap:8px; align-items:center; justify-content:center; touch-action:manipulation}
+button:hover {border-color:var(--mint); background:#16302f}
+button:disabled {opacity:.45; cursor:default}
+:focus-visible {outline:3px solid var(--blue); outline-offset:4px}
+#review {background:var(--mint); color:#062920; border-color:var(--mint); min-width:128px}
+#review:hover {background:#9cf7da}
+#clear {color:var(--sub); border-color:transparent}
+.inputs {display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:18px; position:relative}
+.box,article,.tile {border:1px solid var(--line); border-radius:14px; background:var(--panel)}
+.box {padding:17px; min-width:0}
+.caption {font-weight:650; font-size:17px; margin:0 0 11px}
+.caption span {display:inline-flex; align-items:center; gap:9px}
+.caption span::before {content:""; width:10px; height:10px; background:currentColor; border-radius:3px}
+.caption small {font:13px system-ui; letter-spacing:normal}
+textarea {display:block; resize:vertical; background:var(--well); color:var(--text);
+  font:13px/1.55 var(--mono); border:1px solid #385061; width:100%; min-height:115px;
+  padding:13px; border-radius:8px; overflow-wrap:anywhere}
+textarea::placeholder {color:#91a8b8}
+textarea[aria-invalid=true] {border-color:var(--amber)}
+.actions {margin-top:15px; justify-content:space-between; gap:8px}
+nav {gap:8px}
+#help {margin:17px 0; border-block:1px solid var(--line); padding:13px 0; font-size:14px}
+summary {cursor:pointer; color:var(--blue); font-weight:600; width:fit-content}
+ol {margin:10px 0 6px; padding-left:22px}
+li {margin:7px 0; padding-left:4px}
+li::marker {color:var(--mint)}
+#status {font-size:14px; margin:12px 0 0}
+#status:empty {margin:0}
+.warn {color:var(--amber)}
+#results {scroll-margin-top:14px; padding-top:12px}
+#title {margin-top:6px; outline:none}
+#alerts {margin-top:12px}
+#alerts:empty {display:none}
+.notice {color:var(--amber); background:#29231c; padding:9px 14px; border-left:3px solid var(--amber); font-size:14px}
+.notice+.notice {padding-top:1px}
+#summary {display:grid; gap:12px; grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr)); margin-top:16px}
+#summary:empty {display:none}
+.tile {padding:15px 17px; font-variant-numeric:tabular-nums; min-width:0}
+.tile b {display:block; margin:3px 0; font-size:23px; line-height:1.3; letter-spacing:-.03em; overflow-wrap:anywhere}
+.tile p {font-size:13px; min-height:20px}
+.track {height:5px; border-radius:2px; background:var(--line); margin-top:7px; overflow:hidden}
+.track span {display:block; height:100%; background:currentColor}
+#context {margin:16px 0 0; font-size:14px}
+#jump {margin-top:15px; gap:6px}
+#jump:empty {display:none}
+#jump a {display:inline-flex; align-items:center; padding:8px 11px; min-height:40px; color:var(--blue);
+  border:1px solid var(--line); border-radius:7px; font-size:14px; text-decoration:none}
+#jump a:hover {background:var(--panel); text-decoration:underline}
+#sameBootWrap {display:flex; align-items:center; gap:8px; margin:12px 0 0; cursor:pointer; font-size:14px; width:fit-content}
+input[type=checkbox] {width:20px; height:20px; accent-color:var(--mint); margin:0}
+article {margin-top:16px; overflow:hidden; break-inside:avoid}
+article .intro {padding:17px 20px 13px}
+article p {font-size:14px; margin-top:5px}
+table {border-collapse:collapse; width:100%; table-layout:fixed; font-size:14px}
+th,td {padding:10px 20px; vertical-align:middle; text-align:right; overflow-wrap:anywhere; border-top:1px solid var(--line)}
+tr>:first-child {text-align:left; width:32%}
+thead th {background:var(--well); font-size:12px; text-transform:uppercase; letter-spacing:.04em}
+tbody th {font-weight:500; color:var(--sub)}
+td {font-variant-numeric:tabular-nums; font-weight:600}
+td.change {color:var(--sub); font-weight:500}
+td.different {color:var(--text)}
+td.missing {color:var(--sub)}
+footer {font-size:13px; margin-top:25px; color:var(--sub)}
+@media (max-width:710px) {
+  main {padding-top:15px}
+  .heading {margin:20px 0 14px}
+  .inputs {grid-template-columns:minmax(0,1fr); gap:10px}
+  .box {padding:12px}
+  textarea {font-size:16px; min-height:85px; height:98px; padding:9px}
+  .caption {margin-bottom:7px}
+  .actions nav {width:100%; display:grid; grid-template-columns:auto auto auto; gap:6px}
+  #review {min-width:0}
+  button {padding:9px 11px}
+  #summary {grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px}
+  .tile {padding:11px}
+  .tile b {font-size:18px}
+  .tile small {font-size:11px; letter-spacing:0}
+  article .intro {padding:14px}
+  th,td {font-size:13px; padding:9px 7px}
+  thead th {font-size:11px}
+  tr>:first-child {width:27%}
+}
+@media (max-width:490px) {
+  .brand {font-size:15px; gap:5px}
+  .source {font-size:11px}
+  .heading nav {width:100%}
+  .heading button {flex:1}
+  /* A full row label keeps long values aligned on narrow phone screens. */
+  table.compare,table.compare :is(tbody,thead) {display:block}
+  table.compare tr {display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); padding:0 6px; border-top:1px solid var(--line)}
+  table.compare :is(td,th) {border:0; text-align:left; width:auto; padding:5px 7px}
+  table.compare thead tr {background:var(--well)}
+  table.compare thead th:first-child {position:absolute; width:1px; height:1px; padding:0; clip-path:inset(50%)}
+  table.compare tbody th {grid-column:1/-1; padding-bottom:0; font-size:12px}
+  table.compare td {padding-top:2px; padding-bottom:9px}
+  table:not(.compare) tr>:first-child {width:50%}
+}
+@media print {
+  :root {color-scheme:light; --bg:white; --panel:white; --well:white; --line:#ddd; --text:black; --sub:#444; --mint:#075846; --blue:#194e87; --amber:#743d00}
+  main {padding:0; width:100%}
+  #entry,#help,#status,button,#sameBootWrap,#jump,.track {display:none!important}
+  section#results {padding-top:10px}
+  article {break-inside:auto}
+  tr,.intro {break-inside:avoid}
+  .notice {background:transparent}
+  th,td {padding:5px 8px}
+}
 </style>
 </head>
 <body>
 <main>
-<header><strong><svg width="33" height="28" viewBox="0 0 34 28" aria-hidden="true"><path d="M1 20h6l5-15 6 19 5-13 4 9h6" fill="none" stroke="currentColor" stroke-width="3" stroke-linejoin="round"/></svg>DURIN</strong><small>OFFLINE / ADV + C5</small></header>
-<h1>Cluster health</h1>
-<p>Review a snapshot from your Cardputer ADV. Nothing leaves this page.</p>
-<section id="inputPanel">
-<div><h2>Read the cluster</h2>
-<ol>
-<li>Stop with <code>S</code> on the ADV. Open a USB terminal at 115200 baud.</li>
-<li>Send <code>!CHECK</code>, <code>!HW</code> and <code>!NODE_INFO</code> on separate lines. Wait up to 15 seconds.</li>
-<li>Send <code>!NODE_STATUS</code>. Paste the diagnostic lines from one ADV.</li>
-</ol>
-</div>
-<div>
-<label for="input" class="label">ADV_CHECK · ADV_HW · ADV_NODES · ADV_NODE</label>
-<textarea rows="5" id="input" maxlength="65536" spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="off" placeholder="Paste the lines here, or try the sample."></textarea>
-<nav><button id="review">Review</button><button id="sample">Try sample</button><button id="clear">Clear</button></nav>
-</div>
+<header>
+  <div class="brand"><svg width="33" height="28" viewBox="0 0 34 28" aria-hidden="true"><path d="M1 20h6l5-15 6 19 5-13 4 9h6" fill="none" stroke="currentColor" stroke-width="3" stroke-linejoin="round"/></svg><b>DURIN</b></div>
+  <span class="source">Offline viewer · 0.53</span>
+</header>
+<section id="entry">
+  <div class="heading">
+    <div><h1>Report comparison</h1><p>Review one ADV snapshot or compare two from the same device.</p></div>
+    <nav aria-label="Load reports">
+      <button id="sample">Try sample</button>
+      <button id="open"><svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M2 16V4h6l2 2h7v3M2 16l3-7h14l-3 7z" stroke-linejoin="round"/></svg>Open report</button>
+      <input id="file" type="file" accept=".txt,text/plain" hidden>
+    </nav>
+  </div>
+  <div class="inputs">
+    <div class="box">
+      <label class="caption" for="input"><span class="mint">Before</span><small>First reading</small></label>
+      <textarea id="input" rows="5" spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="off" placeholder="Paste ADV_TRIP, ADV_HW or cluster diagnostics"></textarea>
+    </div>
+    <div class="box">
+      <label class="caption" for="after"><span class="blue">After</span><small>Optional</small></label>
+      <textarea id="after" rows="5" spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="off" placeholder="Paste another reading to see what changed"></textarea>
+    </div>
+  </div>
+  <div class="actions">
+    <nav aria-label="Review controls">
+      <button id="review">Compare</button>
+      <button id="swap"><svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M2 6h15l-4-4m5 12H3l4 4" stroke-linejoin="round" stroke-linecap="round"/></svg>Swap</button>
+      <button id="clear">Clear</button>
+    </nav>
+    <small>Local only · No account needed</small>
+  </div>
+  <p id="status" role="status" aria-live="polite"></p>
 </section>
-<p id="status" role="status"></p>
-<section id="results" hidden>
-<div class="row"><h2 id="title"></h2><small id="source"></small></div>
-<div id="summary"></div>
-<div id="nodes"></div>
+<details id="help">
+  <summary>How to collect and open reports</summary>
+  <ol>
+    <li>Stop with <code>S</code>. Open a USB terminal at 115200 baud. Send each command on its own line.</li>
+    <li>For a trip, choose it on <code>8</code> and send <code>!TRIP</code>. For hardware, use <code>!CHECK</code> and <code>!HW</code>.</li>
+    <li>For nodes, send <code>!NODE_INFO</code>, wait up to 15 seconds, then send <code>!NODE_STATUS</code>. Include the ADV_NODES header and every ADV_NODE line.</li>
+    <li>Paste just the diagnostic lines. To check a restart, select the same trip again. Compare the totals and check for warnings.</li>
+    <li><b>Open report</b> replaces both boxes with recognized lines from one local text file up to 128 KiB. Use the Before and After headings in REPORT.txt or open a single snapshot.</li>
+  </ol>
+</details>
+<section id="results" hidden aria-labelledby="title">
+  <div class="row">
+    <div><small id="source"></small><h2 id="title" tabindex="-1"></h2></div>
+    <button id="save">Save comparison</button>
+  </div>
+  <div id="alerts"></div>
+  <div id="summary"></div>
+  <p id="context"></p>
+  <label id="sameBootWrap" hidden><input id="sameBoot" type="checkbox">Same ADV boot</label>
+  <nav id="jump" aria-label="Jump to a report section"></nav>
+  <div id="sections"></div>
 </section>
-<footer>Local viewer · No live connection, saved history or firmware controls. Use the ADV to confirm an update. Keep credentials and raw logs out of support reports.</footer>
+<footer>Nothing is sent to Durin or WDG. Clear removes both inputs and the results. Only Save comparison creates a report file.</footer>
 </main>
 <script id="reader">
 const sample = [
@@ -96,144 +225,467 @@ const guidance = {
     "--": "No current snapshot. Press I in Nodes while stopped."
 };
 function readReport(input) {
-    const rows = new Map();
-    let check, hw, group;
+    if (typeof input !== "string" || input.length > 65536) throw Error("Use a single snapshot under 64 KiB.");
     const integer = s => /^(0|[1-9]\d{0,9})$/.test(s) && Number(s) <= 4294967295;
-    const version = s => typeof s === "string" && /^[A-Za-z0-9.+_-]{1,31}$/.test(s);
+    const version = s => /^\d{1,3}\.\d{1,3}(?:\.\d{1,3})?$/.test(s);
     const bit = s => s === "0" || s === "1";
-    if (input.length > 65536) throw Error("Use a single snapshot under 64 KiB.");
+    const nodes = new Map();
+    const lines = Object.create(null);
+    let check, hw, trip, group;
     for (const raw of input.split(/\r?\n/)) {
         const line = raw.trim();
-        const match = /^(ADV_CHECK|ADV_HW|ADV_NODE|ADV_NODES)\s+(.+)$/.exec(line);
+        const match = /^(ADV_CHECK|ADV_HW|ADV_NODES|ADV_NODE|ADV_TRIP)\b/.exec(line);
         if (!match) continue;
-        const [,kind,body] = match;
-        const bad = () => { throw Error("Incomplete " + kind + " line. Copy the full output again."); };
-        if (line.length > 1024) bad();
+        const kind = match[1];
+        const bad = () => { throw Error("Incomplete or invalid " + kind + " line. Copy the full output again."); };
+        if (raw.length > 1024 || /[^\t -~]/.test(raw) || !/[ \t]/.test(line[kind.length])) bad();
+        if (lines[kind] && kind !== "ADV_NODES") throw Error("Repeated " + kind + " line. Use one snapshot per box.");
+        let body = line.slice(kind.length).trim().replace(/[ \t]+/g, " ");
         const fields = Object.create(null);
-        const result = /^result=(READY|BUSY|FINISHING WRITES|NO SD CARD|SD SIZE ERROR|NEED 16 MIB FREE|SD TEST FAILED|SD RECOVERY FAILED|NODE STORAGE OFF|CHECK FAILED) /.exec(body);
-        for (const pair of body.slice(result ? result[0].length : 0).split(/\s+/)) {
-            const pieces = pair.split("=");
-            if (pieces.length !== 2 || fields[pieces[0]] !== undefined) bad();
-            fields[pieces[0]] = pieces[1];
+        if (kind === "ADV_CHECK") {
+            const result = /^result=(READY|BUSY|FINISHING WRITES|NO SD CARD|SD SIZE ERROR|NEED 16 MIB FREE|SD TEST FAILED|SD RECOVERY FAILED|NODE STORAGE OFF|CHECK FAILED) /.exec(body);
+            if (!result) bad();
+            fields.result = result[1];
+            body = body.slice(result[0].length);
+        }
+        for (const pair of body.split(" ")) {
+            const token = /^([a-z][a-z0-9_]{0,31})=([A-Za-z0-9._/+-]{1,32})$/.exec(pair);
+            if (!token || Object.hasOwn(fields, token[1])) bad();
+            fields[token[1]] = token[2];
         }
         const valid = keys => keys.every(k => integer(fields[k]));
-        if (kind === "ADV_CHECK") {
-            if (!result || !integer(fields.free_mib) || !bit(fields.gps)) bad();
-            check = {result:result[1], space:fields.free_mib, gps:fields.gps};
-        } else if (kind === "ADV_HW") {
-            if (!valid(["heap","minimum","battery_mv","flush_max_us"]) || !bit(fields.writer) || !bit(fields.inbox)) bad();
-            hw = {heap:fields.heap, minimum:fields.minimum, mv:fields.battery_mv,
-                  flush:fields.flush_max_us, ready:fields.writer === "1" && fields.inbox === "1"};
-        } else if (kind === "ADV_NODES") {
-            if (!version(fields.adv) || !bit(fields.active) || !bit(fields.link) || !/^[0-5]$/.test(fields.paired)) bad();
-            group = {adv:fields.adv, active:fields.active === "1", link:fields.link === "1", count:Number(fields.paired)};
-            rows.clear();
-        } else {
-            if (!group || !/^[1-5]$/.test(fields.id) || rows.has(fields.id) ||
-                !Object.hasOwn(guidance, fields.build) || !bit(fields.health) || !bit(fields.online) ||
-                !valid(["error","send_errors","drops","discarded","retries"])) bad();
-            const {id, build, error, online, health, send_errors, drops, discarded, retries} = fields;
-            const row = {id, build, error, online, health, send_errors, drops, discarded, retries};
-            if (fields.version !== undefined) {
-                if (!version(fields.version) || !valid(["age_s","uptime_s","free","minimum","reset"]) ||
-                    Number(fields.minimum) > Number(fields.free)) bad();
-                const {version:label, age_s, uptime_s, free, minimum, reset} = fields;
-                row.info = {label,age_s,uptime_s,free,minimum,reset};
+        const flags = keys => keys.every(k => bit(fields[k]));
+        // Only named, validated fields may reach the UI or a copied report.
+        const select = keys => Object.fromEntries(keys.filter(k => Object.hasOwn(fields, k)).map(k => [k, fields[k]]));
+        const canonical = values => kind + " " + Object.entries(values).map(([k,v]) => k + "=" + v).join(" ");
+        if (kind === "ADV_TRIP") {
+            const totals = ["seconds","meters","ap","bt","nodes","mesh","duplicates","rows","gps_rows","files"];
+            const keys = ["slot","count",...totals,"write_error","history_error"];
+            const {state} = fields;
+            if (fields.v !== "1" || !["EMPTY","LIVE","FINISHING","COMPLETE","INTERRUPTED","UNSAVED"].includes(state) ||
+                Object.keys(fields).length !== keys.length + 2 || !valid(keys) || !flags(["write_error","history_error"])) bad();
+            trip = {v:1, state};
+            for (const k of keys) trip[k] = Number(fields[k]);
+            if (state === "EMPTY") {
+                if (keys.some(k => k !== "history_error" && trip[k] !== 0)) bad();
+            } else {
+                if (trip.slot < 1 || trip.slot > trip.count || trip.count > 5 ||
+                    (["LIVE","FINISHING","UNSAVED"].includes(state) && trip.slot !== 1) ||
+                    ((state === "UNSAVED" || trip.count === 5) && !trip.history_error) ||
+                    trip.nodes > trip.ap || trip.rows !== trip.ap + trip.bt || trip.gps_rows > trip.rows) bad();
             }
-            rows.set(id,row);
+            lines[kind] = canonical(trip);
+        } else if (kind === "ADV_CHECK") {
+            const keys = ["result","free_mib","writer","inbox","cluster","gps","battery_mv","online"];
+            const online = /^([0-5])\/([0-5])$/.exec(fields.online);
+            if (!online || online[1] > online[2] || !valid(["free_mib","battery_mv"]) ||
+                !flags(["writer","inbox","cluster","gps"]) || Object.keys(fields).length !== keys.length) bad();
+            const values = select(keys);
+            check = {...values, space:values.free_mib};
+            lines[kind] = canonical(values);
+        } else if (kind === "ADV_HW") {
+            const keys = ["reset","battery_mv","heap","largest","minimum","canvas","frames","skipped","rows",
+                          "present_max_us","sd_hz","flushes","flush_max_us","keypad","polls","errors",
+                          "overflows","recoveries","writer","inbox"];
+            if (!valid(keys) || !flags(["canvas","keypad","writer","inbox"]) ||
+                Number(fields.minimum) > Number(fields.heap) || Number(fields.largest) > Number(fields.heap) ||
+                Object.keys(fields).length !== keys.length) bad();
+            const values = select(keys);
+            hw = {...values, mv:values.battery_mv, flush:values.flush_max_us,
+                  ready:values.writer === "1" && values.inbox === "1"};
+            lines[kind] = canonical(values);
+        } else if (kind === "ADV_NODES") {
+            const counts = ["paired","completed","failed","match","other","legacy"];
+            if (!version(fields.adv) || !flags(["active","link","inventory"]) ||
+                !counts.every(k => /^[0-5]$/.test(fields[k]))) bad();
+            group = {adv:fields.adv, active:fields.active === "1", link:fields.link === "1", count:Number(fields.paired)};
+            lines[kind] = canonical(select(["adv","link","active","inventory",...counts]));
+            nodes.clear();
+        } else {
+            const metrics = ["error","send_errors","drops","discarded","retries"];
+            const optional = ["duplicates","batch_duplicates"].filter(k => Object.hasOwn(fields,k));
+            const info = ["age_s","uptime_s","free","minimum","reset"];
+            const {id} = fields;
+            if (!group || !/^[1-5]$/.test(id) || nodes.has(id) || !Object.hasOwn(guidance,fields.build) ||
+                !flags(["health","online"]) || !valid([...metrics,...optional])) bad();
+            const row = select(["id","online","build","error","health",...metrics.slice(1),...optional]);
+            const values = {...row};
+            if (fields.version !== undefined || info.some(k => Object.hasOwn(fields,k))) {
+                if (!version(fields.version) || !valid(info) || Number(fields.minimum) > Number(fields.free)) bad();
+                row.info = {label:fields.version, ...select(info)};
+                Object.assign(values, select(["version",...info]));
+            }
+            nodes.set(id,{row, line:canonical(values)});
         }
     }
-    if (!group && !hw && !check) throw Error("Paste a diagnostic snapshot or try the sample.");
-    if (group && group.count !== rows.size) throw Error("Missing or extra node rows. Copy !NODE_STATUS again, including the ADV_NODES line.");
-    return {group, check, hw, rows:[...rows.values()].sort((a,b) => a.id - b.id)};
+    if (!group && !hw && !check && !trip) throw Error("Paste a diagnostic snapshot or try the sample.");
+    if (group && group.count !== nodes.size) throw Error("Missing or extra node rows. Copy !NODE_STATUS again, including the ADV_NODES line.");
+    const ordered = [...nodes.values()].sort((a,b) => a.row.id - b.row.id);
+    const clean = [lines.ADV_CHECK,lines.ADV_HW,lines.ADV_TRIP,lines.ADV_NODES].filter(Boolean);
+    return {group, check, hw, trip, rows:ordered.map(n => n.row), lines:clean.concat(ordered.map(n => n.line))};
+}
+
+</script>
+<script id="comparison">
+const fileLimit = 128 * 1024;
+const sideNames = ["Before", "After"];
+const emptyCell = "—";
+const heading = /^(Before|After)$/im;
+function readPair(before, after) {
+    if (!before.trim() && !after.trim()) throw Error("Paste a snapshot, open a report or try the sample.");
+    return [before, after].map((text, i) => {
+        if (!text.trim()) return null;
+        try {
+            if (heading.test(text)) throw Error("Use Open report for a file with Before and After headings.");
+            return readReport(text);
+        } catch (error) {
+            throw Error(sideNames[i] + ": " + error.message);
+        }
+    });
+}
+// The handoff has two pairs of headings, one each for trips and hardware.
+// Treat text outside diagnostic lines as private, even on a successful import.
+function parseFile(text) {
+    if (text.length > fileLimit) throw Error("Choose a text file up to 128 KiB.");
+    const sides = [[], []];
+    let current = null;
+    for (const raw of text.split(/\r\n?|\n/)) {
+        const line = raw.trim();
+        if (heading.test(line)) {
+            if (current === null && sides[0].length) throw Error("Put diagnostic lines below a Before or After heading.");
+            current = line.toLowerCase() === "before" ? 0 : 1;
+        } else if (/^ADV_(TRIP|HW|CHECK|NODES?)\b/.test(line)) {
+            sides[current ?? 0].push(raw.replace(/^\uFEFF/, ""));
+        }
+    }
+    return readPair(...sides.map(lines => lines.join("\n")));
+}
+
+function buildComparison(before, after, sameBoot = false) {
+    if (!before && !after) throw Error("A snapshot is required.");
+    const pair = [before, after];
+    const both = Boolean(before && after);
+    const warnings = [], sections = [], cards = [];
+    const context = [
+        both ? "Change is After minus Before. Check that the reports belong together." : "Showing one snapshot.",
+        "A dash means missing or not comparable."
+    ];
+    function section(title, note, items) {
+        const rows = [];
+        sections.push({title, note, rows});
+        // A formatter only sees known values. Zero remains distinct from missing.
+        function row(label, get, format = String, change = null, card = false) {
+            const numbers = items.map(item => item ? get(item) : null);
+            const cells = numbers.map(x => x == null ? emptyCell : format(x));
+            const known = numbers.every(x => x != null);
+            const difference = known && change ? change(...numbers) : emptyCell;
+            rows.push([label, ...cells, difference]);
+            if (card && numbers.some(x => x != null)) cards.push({label, cells, numbers, difference});
+        }
+        return row;
+    }
+    const signed = (value, format) => (value > 0 ? "+" : value < 0 ? "-" : "") + format(Math.abs(value));
+    const delta = (format = String) => (a,b) => signed(b - a, format);
+    const stateChange = (a,b) => a === b ? "Same" : "Changed";
+    const flag = value => Number(value) ? "Yes" : "No";
+    const duration = seconds => [Math.floor(seconds/3600), Math.floor(seconds/60)%60, seconds%60]
+        .map(n => String(n).padStart(2,"0")).join(":");
+    const nonzero = x => Number(x) || null;
+    const trip = pair.map(r => r?.trip);
+    if (trip.some(Boolean)) {
+        const available = fn => t => t.state === "EMPTY" ? null : fn(t);
+        const row = section("Trip totals", "Slot 1 is newest. Slots can change between snapshots. Node APs already count toward AP rows. GPS coverage uses whole percentages. Changes are in percentage points (pp).", trip);
+        row("State", t => t.state, String, stateChange);
+        row("Slot / entries", available(t => t.slot + " / " + t.count));
+        row("Duration", available(t => t.seconds), duration, delta(duration), true);
+        row("Distance (m)", available(t => t.meters), String, delta(), true);
+        row("CSV rows", available(t => t.rows), String, delta(), true);
+        row("Rows with GPS", available(t => t.gps_rows), String, delta());
+        row("GPS coverage", available(t => t.rows ? Math.floor(t.gps_rows * 100 / t.rows) : null),
+            n => n + "%", delta(n => n + " pp"), true);
+        for (const [key, label] of Object.entries({ap:"AP rows", nodes:"Node AP rows", bt:"Bluetooth rows",
+                mesh:"Mesh events", duplicates:"Duplicates", files:"Files"})) {
+            row(label, available(t => t[key]), String, delta());
+        }
+        row("Write error", available(t => t.write_error), flag, stateChange);
+        row("History error", t => t.history_error, flag, stateChange);
+        const messages = {
+            EMPTY:"No trip totals available.", LIVE:"This trip is still running.",
+            FINISHING:"Writes are still finishing. Repeat after stopping.",
+            INTERRUPTED:"Only the last valid checkpoint may be available.",
+            UNSAVED:"The latest trip has not been saved to history."
+        };
+        trip.forEach((t,i) => {
+            if (!t) return;
+            const warn = msg => warnings.push(sideNames[i] + " · " + msg);
+            if (messages[t.state]) warn(messages[t.state]);
+            if (t.write_error) warn("A write failed. Check the SD card before trusting totals.");
+            if (t.history_error) warn("History storage error. Check that the expected trip was restored.");
+        });
+    }
+    const checks = pair.map(r => r?.check);
+    if (checks.some(Boolean)) {
+        const row = section("Readiness", "Free space is shown only when the check confirms a storage reading.", checks);
+        row("Check", c => c.result, String, stateChange);
+        row("SD free (MiB)", c => ["READY","NEED 16 MIB FREE"].includes(c.result) ? Number(c.free_mib) : null, String, delta());
+        row("Battery (mV)", c => nonzero(c.battery_mv), String, delta());
+        for (const [key,label] of Object.entries({writer:"Writer", inbox:"Inbox", cluster:"Cluster", gps:"GPS fix"})) {
+            row(label, c => c[key], flag, stateChange);
+        }
+        row("Online / paired", c => c.online, String, stateChange);
+        checks.forEach((c,i) => {
+            if (c && c.result !== "READY") warnings.push(sideNames[i] + " · Check returned " + c.result + ".");
+        });
+    }
+    const hw = pair.map(r => r?.hw);
+    const pairedHardware = hw.every(Boolean);
+    let canConfirm = false;
+    if (hw.some(Boolean)) {
+        const row = section("ADV hardware", "Peaks are the longest observed times. A zero battery reading or an unmeasured time is unavailable.", hw);
+        row("Reset code", h => h.reset, String, stateChange);
+        row("Battery (mV)", h => nonzero(h.battery_mv), String, delta(), !trip.some(Boolean));
+        row("Free heap (B)", h => Number(h.heap), String, delta(), !trip.some(Boolean));
+        row("Largest block (B)", h => Number(h.largest), String, delta(), !trip.some(Boolean));
+        row("Minimum heap (B)", h => Number(h.minimum), String, delta());
+        row("Canvas", h => h.canvas, flag, stateChange);
+        row("Peak display (µs)", h => nonzero(h.present_max_us), String, delta());
+        row("SD clock (Hz)", h => nonzero(h.sd_hz), String, stateChange);
+        row("Peak flush (µs)", h => Number(h.flushes) ? nonzero(h.flush_max_us) : null, String, delta(), !trip.some(Boolean));
+        row("Writer ready", h => h.writer, flag, stateChange);
+        row("Inbox ready", h => h.inbox, flag, stateChange);
+        hw.forEach((h,i) => {
+            if (h && !h.ready) warnings.push(sideNames[i] + " · Node storage is unavailable. Check writer and inbox readiness.");
+        });
+        row("Keypad ready", h => h.keypad, flag, stateChange);
+        const totals = {frames:"Frames", skipped:"Skipped frames", rows:"Display rows", flushes:"Flushes",
+                        polls:"Keypad polls", errors:"Keypad errors", overflows:"Overflows", recoveries:"Recoveries"};
+        if (pairedHardware) {
+            canConfirm = hw[0].reset === hw[1].reset && Object.keys(totals).every(k => Number(hw[1][k]) >= Number(hw[0][k]));
+            if (!canConfirm) warnings.push("ADV counters fell or the reset code changed. Check the order and possible restarts. Counter changes are hidden.");
+            else context.push(sameBoot ? "You confirmed the same ADV boot." :
+                "Confirm the same ADV boot to compare counters. Equal reset codes cannot rule out a restart.");
+        }
+        const counters = section("ADV counters", "Cumulative since boot. Display rows are screen updates, separate from trip CSV rows.", hw);
+        for (const [key,label] of Object.entries(totals)) {
+            counters(label, h => Number(h[key]), String, canConfirm && sameBoot ? delta() : null);
+        }
+    }
+    const groups = pair.map(r => r?.group && {...r.group, nodes:r.rows});
+    if (groups.some(Boolean)) {
+        const row = section("Cluster", "Confirm the same boards were paired to each ID. With an idle link, online status is unavailable. Node counters are shown without differences.", groups);
+        row("ADV version", g => g.adv, String, stateChange);
+        row("Link", g => g.link ? "Active" : "Idle", String, stateChange);
+        row("Check or update active", g => g.active, flag, stateChange);
+        row("Paired", g => g.count, String, delta());
+        row("Online nodes", g => g.link ? g.nodes.filter(n => n.online === "1").length : null, String, delta());
+        const ids = new Set(pair.flatMap(r => r?.rows.map(n => n.id) ?? []));
+        for (const id of [...ids].sort()) {
+            const nodes = pair.map((r,i) => {
+                const n = r?.rows.find(n => n.id === id);
+                return n && {...n, link:groups[i].link};
+            });
+            row((id === "5" ? "Auxiliary " : "Node ") + id + " build",
+                g => g.nodes.find(n => n.id === id)?.build, String, stateChange);
+            const notes = nodes.map((n,i) => n ? sideNames[i] + " · " + guidance[n.build] : "").filter(Boolean);
+            const node = section("Node " + id, notes.join(" "), nodes);
+            node("Build", n => n.build, String, stateChange);
+            node("Version", n => n.info?.label, String, stateChange);
+            node("Online", n => n.link ? n.online : null, flag, stateChange);
+            node("Error code", n => n.error, String, stateChange);
+            for (const [key,label] of Object.entries({age_s:"Report age (s)", uptime_s:"Uptime (s)", free:"Free heap (B)",
+                    minimum:"Minimum heap (B)", reset:"Reset code"})) node(label, n => n.info?.[key]);
+            node("Health reported", n => n.health, flag, stateChange);
+            for (const [key,label] of Object.entries({send_errors:"Send errors", drops:"Drops", discarded:"Discarded",
+                    retries:"Retries", duplicates:"Duplicates", batch_duplicates:"Batch duplicates"})) {
+                node(label, n => n.health === "1" ? n[key] : null);
+            }
+        }
+    }
+    const columns = both ? [0,1,2,3] : [0,before ? 1 : 2];
+    return {both, columns, warnings, sections, cards, canConfirm, context:context.join(" "),
+            title:both ? "Before and After" : (before ? "Before" : "After") + " snapshot"};
+}
+
+const columnNames = ["Measurement", ...sideNames, "Change"];
+function serialize(model, isSample = false) {
+    const fields = values => model.columns.map(i => values[i]).join("\t");
+    const lines = ["Durin 0.53 · " + (isSample ? "SIMULATED DATA · " : "") + model.title,
+                   model.context, ...model.warnings];
+    for (const s of model.sections) lines.push("", s.title, s.note, fields(columnNames), ...s.rows.map(fields));
+    return lines.join("\n") + "\n";
 }
 </script>
 <script>
-const el = id => document.getElementById(id);
-const kib = n => Math.round(n / 1024) + " KiB";
-const add = (parent, type, text, css="") => {
-    const child = document.createElement(type);
-    child.textContent = text;
-    child.className = css;
-    parent.append(child);
-    return child;
-};
-function reset() {
-    el("results").hidden = true;
-    for (const id of ["nodes","summary","title","source","status"]) el(id).replaceChildren();
+const byId = id => document.getElementById(id);
+const boxes = [byId("input"), byId("after")];
+const sameBoot = byId("sameBoot");
+const fileInput = byId("file");
+let reports, model, preview = false, edit = 0;
+
+function element(tag, value, className) {
+    const el = document.createElement(tag);
+    if (value != null) el.textContent = value;
+    if (className) el.className = className;
+    return el;
 }
-function show(input, example) {
-    reset();
-    let report;
-    try { report = readReport(input); }
-    catch (error) {
-        el("status").className = "warn";
-        el("status").textContent = error.message;
+function drawCard({label, cells, numbers, difference}) {
+    const tile = element("div", null, "tile");
+    const latest = reports[1] ? 1 : 0;
+    const caption = model.both ? "Before " + cells[0] + " · Δ " + difference : sideNames[latest];
+    tile.append(element("small",label.toUpperCase()), element("b",cells[latest],latest ? "blue" : "mint"), element("p",caption));
+    const max = Math.max(1, ...numbers.filter(n => n != null));
+    numbers.forEach((n,i) => {
+        if (n == null) return;
+        const track = element("div", null, "track");
+        track.setAttribute("aria-hidden","true");
+        const bar = element("span", null, i ? "blue" : "mint");
+        bar.style.width = 100 * n / max + "%";
+        track.append(bar);
+        tile.append(track);
+    });
+    return tile;
+}
+function drawSection({title,note,rows},index) {
+    const article = element("article");
+    article.id = "section-" + index;
+    article.tabIndex = -1;
+    if (model.sections.length > 2) {
+        const link = element("a",title);
+        link.href = "#" + article.id;
+        byId("jump").append(link);
+    }
+    const intro = element("div", null, "intro");
+    intro.append(element("h3",title), element("p",note));
+    const table = element("table",null,model.both ? "compare" : "");
+    table.setAttribute("aria-label",title);
+    const head = table.createTHead().insertRow();
+    const body = table.createTBody();
+    for (const i of model.columns) {
+        const th = element("th", columnNames[i], ["","mint","blue",""][i]);
+        th.scope = "col";
+        head.append(th);
+    }
+    for (const values of rows) {
+        const tr = body.insertRow();
+        for (const i of model.columns) {
+            const cell = element(i ? "td" : "th",values[i]);
+            if (i === 0) cell.scope = "row";
+            if (i === 3) cell.className = values[1] !== values[2] ? "different" : "change";
+            if (values[i] === emptyCell) cell.className = "missing";
+            tr.append(cell);
+        }
+    }
+    article.append(intro,table);
+    return article;
+}
+function message(value, error = false) {
+    byId("status").textContent = value;
+    byId("status").className = error ? "warn" : "";
+}
+function invalidate() {
+    ++edit;
+    model = reports = null;
+    preview = sameBoot.checked = false;
+    byId("results").hidden = true;
+    for (const id of ["summary","alerts","sections","context","title","source","jump"]) byId(id).replaceChildren();
+    for (const box of boxes) box.removeAttribute("aria-invalid");
+    message("");
+}
+function render(move = true) {
+    model = buildComparison(...reports,sameBoot.checked);
+    byId("source").textContent = preview ? "Simulated data · Sample" : "Local report";
+    byId("title").textContent = model.title;
+    byId("alerts").replaceChildren(...model.warnings.map(w => element("p",w,"notice")));
+    byId("summary").replaceChildren(...model.cards.map(drawCard));
+    byId("context").textContent = model.context;
+    byId("sameBootWrap").hidden = !model.canConfirm;
+    byId("jump").replaceChildren();
+    byId("sections").replaceChildren(...model.sections.map(drawSection));
+    byId("results").hidden = false;
+    message(preview ? "Showing a simulated comparison. Your inputs are unchanged." : "Showing " + model.title + " below.");
+    if (move) {
+        byId("title").focus({preventScroll:true});
+        byId("results").scrollIntoView({block:"start"});
+    }
+}
+function compare() {
+    invalidate();
+    try {
+        reports = readPair(...boxes.map(box => box.value));
+    } catch (error) {
+        const i = sideNames.findIndex(name => error.message.startsWith(name + ":"));
+        if (i >= 0) {
+            boxes[i].setAttribute("aria-invalid","true");
+            boxes[i].focus();
+        }
+        message(error.message,true);
         return;
     }
-    const {group,hw,check,rows} = report;
-    const metric = (label, value, tone="") => {
-        const item = add(el("summary"), "div", "");
-        add(item, "small", label);
-        add(item, "b", value, tone);
-    };
-    el("results").hidden = false;
-    el("title").textContent = (example ? "Sample · " : "") + (group ? "ADV " + group.adv + " · " + rows.length + " paired" : "Cardputer ADV");
-    el("source").textContent = example ? "SIMULATED DATA" : "PASTED SNAPSHOT";
-    el("source").className = example ? "warn" : "cool";
-    el("status").textContent = example ? "Sample only. Your pasted text is unchanged." : "Review the values below before sharing a report.";
-    el("status").className = example ? "warn" : "ok";
-    if (group) metric("CLUSTER", group.active ? "Check in progress" : group.link ?
-        rows.filter(r => r.online === "1").length + " online" : "Link idle", group.active ? "warn" : "cool");
-    if (check) {
-        metric("PRE-DRIVE", check.result, check.result === "READY" ? "ok" : "warn");
-        metric("SD SPACE", /^(READY|NEED 16 MIB FREE)$/.test(check.result) ?
-            Number(check.space).toLocaleString() + " MiB free" : "Check card");
-        metric("GPS", check.gps === "1" ? "Fix" : "Waiting");
-    }
-    if (hw) {
-        metric("ADV HEAP / MIN", kib(hw.heap) + " / " + kib(hw.minimum));
-        metric("BATTERY", +hw.mv ? (hw.mv/1000).toFixed(2) + " V" : "Unknown");
-        metric("NODE STORAGE", hw.ready ? "Ready" : "Unavailable", hw.ready ? "ok" : "warn");
-        metric("LONGEST FLUSH", +hw.flush ? (hw.flush/1000).toFixed(1) + " ms" : "No sample");
-    }
-    for (const r of rows) {
-        const card = add(el("nodes"), "article", "");
-        const header = add(card, "div", "", "row");
-        add(header, "h2", r.id === "5" ? "Auxiliary 5" : "C5 · Node " + r.id);
-        const tone = r.build === "MATCH" ? "ok" : ["--","CHECK","AUX"].includes(r.build) ? "cool" : "warn";
-        add(header, "span", r.build, "tag " + tone);
-        add(card, "p", guidance[r.build]);
-        const list = add(card, "dl", "");
-        const detail = (label,value,tone="") => {
-            const pair = add(list, "div", "");
-            add(pair, "dt", label);
-            add(pair, "dd", value, tone);
-        };
-        if (+r.error) detail("Update error", "E" + r.error, "warn");
-        detail("Link", !group.link ? "Idle" : +r.online ? "Online" : "No recent contact");
-        if (r.info) {
-            const d = r.info;
-            detail("Firmware", d.label);
-            detail("Uptime at reading", Math.floor(d.uptime_s/60) + " min " + d.uptime_s%60 + " s");
-            detail("Heap / minimum", kib(d.free) + " / " + kib(d.minimum));
-            detail("Reset code", d.reset);
-            detail("Report age at export", d.age_s + " s");
-        }
-        if (+r.health) {
-            const errors = Number(r.send_errors) + Number(r.drops) + Number(r.discarded);
-            detail("Errors / drops / discards", [r.send_errors,r.drops,r.discarded].join(" / "), errors ? "warn" : "");
-            detail("Retries", r.retries);
-        } else detail("Delivery counters", "No sample");
-    }
+    render();
 }
-el("review").onclick = () => show(el("input").value, false);
-el("sample").onclick = () => show(sample, true);
-el("input").oninput = reset;
-el("clear").onclick = () => {
-    el("input").value = "";
-    reset();
-    el("input").focus();
+for (const box of boxes) box.addEventListener("input", invalidate);
+byId("review").onclick = compare;
+sameBoot.onchange = () => render(false);
+byId("sample").onclick = () => {
+    invalidate();
+    preview = true;
+    const first = sample.replace("adv=0.50","adv=0.53");
+    const second = first.replaceAll("3950","3890").replace("frames=98","frames=147")
+        .replace("flushes=4","flushes=6").replace("polls=52","polls=78")
+        .replace("match=1 other=1","match=2 other=0").replace("build=OTHER","build=MATCH");
+    reports = readPair(
+        first + "\nADV_TRIP v=1 state=COMPLETE slot=1 count=1 seconds=600 meters=850 ap=16 bt=4 nodes=2 mesh=1 duplicates=3 rows=20 gps_rows=12 files=1 write_error=0 history_error=0",
+        second + "\nADV_TRIP v=1 state=COMPLETE slot=1 count=2 seconds=720 meters=970 ap=18 bt=6 nodes=4 mesh=2 duplicates=4 rows=24 gps_rows=18 files=1 write_error=0 history_error=0"
+    );
+    render();
+};
+byId("swap").onclick = () => {
+    if (preview) {
+        sameBoot.checked = false;
+        reports.reverse();
+        render();
+    } else {
+        [boxes[0].value, boxes[1].value] = [boxes[1].value, boxes[0].value];
+        compare();
+    }
+};
+function clearReports() {
+    invalidate();
+    fileInput.value = "";
+    for (const box of boxes) box.value = "";
+}
+byId("clear").onclick = () => { clearReports(); boxes[0].focus(); };
+window.addEventListener("pagehide", clearReports);
+byId("open").onclick = () => fileInput.click();
+fileInput.onchange = async () => {
+    const file = fileInput.files[0];
+    fileInput.value = "";
+    if (!file) return;
+    invalidate();
+    const request = edit;
+    if (file.size > fileLimit) return message("Choose a text file up to 128 KiB.",true);
+    let text;
+    try { text = await file.text(); }
+    catch {
+        if (request === edit) message("Unable to read the selected text file.",true);
+        return;
+    }
+    if (request !== edit) return;
+    try { reports = parseFile(text); }
+    catch (error) { message(error.message,true); return; }
+    boxes.forEach((box,i) => { box.value = reports[i]?.lines.join("\n") ?? ""; });
+    render();
+};
+byId("save").onclick = () => {
+    if (!model) return;
+    const data = new Blob([serialize(model,preview)], {type:"text/plain;charset=utf-8"});
+    const link = element("a");
+    link.href = URL.createObjectURL(data);
+    link.download = preview ? "durin-sample.txt" : "durin-comparison.txt";
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(link.href), 30000);
 };
 </script>
 </body>

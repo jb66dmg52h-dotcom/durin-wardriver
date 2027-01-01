@@ -5,6 +5,10 @@ The original native-IDF master and prior artifacts remain as a fallback.
 
 ## Operation
 
+**ADV 0.53** ships with an [offline comparison viewer](../../docs/adv-053.md).
+It reads pasted diagnostics or a completed handoff report. The ADV
+version label changes and 0.52 reports still work without reflashing.
+
 **ADV 0.52** adds [trip summaries and recovery](../../docs/adv-052.md)
 and keeps [0.51 upload history](../../docs/adv-051.md).
 The C5 stays on 0.4.2 and uses the same [node controls](../../docs/adv-050.md).

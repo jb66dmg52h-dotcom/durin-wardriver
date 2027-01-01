@@ -1,5 +1,10 @@
 # Installing a Durin release
 
+**Already running ADV 0.52?** To compare hardware and trip reports,
+open the [0.53 offline viewer](adv-053.md). The new
+**CLUSTER-HEALTH.html** works with your existing firmware. No ADV or C5
+update is needed. C5 stays at 0.4.2.
+
 Open [GitHub Releases](https://github.com/jb66dmg52h-dotcom/durin-wardriver/releases)
 and expand **Assets** on the release you want. Choose the ZIP for your board.
 The automatic source archives contain code. The two downloads below contain
@@ -21,7 +26,7 @@ Reinstalling the C5 USB package resets the active slot to the factory image.
 The downloads contain no pairing keys. See the [provisioning guide](build-and-provision.md)
 for initial setup.
 
-**ADV 0.52** adds [trip summaries and recovery](adv-052.md) on the ADV.
+ADV 0.52 and 0.53 support [trip summaries and recovery](adv-052.md).
 Open **8 Trip Stats** for the latest totals or use `!TRIP` over USB.
 The ADV still boots stopped. An interrupted summary shows only the last
 valid checkpoint. Keep the SD card and its receipts.
@@ -65,7 +70,7 @@ pre-release. Only use it after the cluster, native and host jobs are green.
 Extract the outer ZIP and read **START-HERE.txt**. The ADV folder is ready
 for the installation procedure above. The C5 factory package stays zipped in
 **recovery-only**. For an assembled cluster, use the ADV's built-in updater
-when a C5 update is needed. **CLUSTER-HEALTH.html** reviews diagnostic
+when a C5 update is needed. **CLUSTER-HEALTH.html** compares diagnostic
 lines locally in a browser. Return only the completed **REPORT.txt**.
 Before editing it, verify the extracted files against **SHA256SUMS.txt**
 from the root of the handoff, for example with `sha256sum -c SHA256SUMS.txt`.
