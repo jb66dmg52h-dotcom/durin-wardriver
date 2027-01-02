@@ -1,29 +1,28 @@
 # Durin roadmap
 
-**ADV 1.1** is available on the [n30nex fork](https://github.com/n30nex/durin-wardriver/releases/tag/v1.1).
-Upstream review continues in [PR #5](https://github.com/jb66dmg52h-dotcom/durin-wardriver/pull/5).
-Start with the [1.1 quick guide](adv-110.md). The opening screen shows
-the current setup and any previous trip warning. Save labels account
-for both data and summary writes, and optional trip sounds are available
-in Settings. WDG separates confirmed, queued and skipped results.
-C5 stays at 0.4.2. See the [installation guide](releases.md).
+[Durin 1.2](https://github.com/n30nex/durin-wardriver/releases/tag/v1.2) is available on the n30nex fork.
+[Upstream PR #5](https://github.com/jb66dmg52h-dotcom/durin-wardriver/pull/5)
+tracks the changes. C5 stays at 0.4.2. See the [installation guide](releases.md).
 
-## ADV 1.2 in review
+## ADV 1.2
 
-[1.2](adv-120.md) adds restart review, recoverable SD settings, sign-in removal,
+The [1.2 guide](adv-120.md) covers restart review, recoverable SD settings, sign-in removal,
 a Home key lock, three brightness levels, reduced motion, C5 guidance and a
 preview of verified files for cleanup. The [desktop installer](installer.md)
 bundles the checked ADV image for offline installation.
 
 The 1.1 field report included a local CSV discrepancy, a quiet auxiliary
-peer and totals that appeared to carry over. This branch verifies local
+peer and totals that appeared to carry over. The ADV verifies local
 rows, includes the cluster CSV in **FILES**, and starts a new trip at zero.
 The ESP32-C6 standalone uses the existing N5 delivery format. Its status and
 the ADV's [N5 details](node-ota.md#what-aux-and-lost-mean) can help identify
 where contact or storage stopped. The physical causes remain unconfirmed.
 
-**Release gate** — Review the 1.1 hardware follow-up and run the [1.2 bench checks](hardware-performance.md#adv-12-bench-checks)
-on a spare setup. Keep the public download on 1.1 during review.
+Next, run the [1.2 bench checks](hardware-performance.md#adv-12-bench-checks)
+on a spare setup, including two trips without a reboot, an interrupted
+write, N5 contact and CSV totals. Verify a multi-file
+[RCR Drive import](storage.md#copy-one-trip-into-rcr-drive) on a phone
+with a synthetic trip. Keep the import local.
 
 ## What still needs hardware testing
 
@@ -43,6 +42,7 @@ A passing build alone cannot establish these results or WDG credit.
 
 | ADV | Guide |
 | --- | --- |
+| 1.1 | [Save labels, controls and WDG results](adv-110.md) |
 | 1.0 | [Trip dashboard and WDG basics](adv-100.md) |
 | 0.54 | [USB snapshots and restart checks](adv-054.md) |
 | 0.53 | [Compare reports offline](adv-053.md) |

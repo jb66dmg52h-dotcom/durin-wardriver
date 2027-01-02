@@ -64,14 +64,17 @@ def main():
         "durin-cardputer-adv", "M5Stack Cardputer ADV", "esp32s3",
         "adv-wardriver/.pio/build/cardputer_adv",
         [(0, "bootloader.bin"), (0x8000, "partitions.bin"), (0x10000, "firmware.bin")],
-        "Install only this ZIP for an existing cluster. Working C5 0.4.2 nodes\n"
+        "Update only the ADV on an existing cluster. Working C5 0.4.2 nodes\n"
         "can stay installed. The ADV already carries the node firmware.\n\n"
         "The ADV starts stopped. Press T for a storage check. STORAGE READY\n"
         "leaves recording stopped. Press 1 for Home. Check any previous trip\n"
         "warning with 8. On stop, keep power on until FINISHING clears.\n"
         "SAVED means no storage fault was reported. If you see PARTIALLY SAVED\n"
         "or SAVE FAILED, keep the files and copy the totals before restarting.\n"
-        "Open 6 Settings to enable TRIP BEEP. On 5 WDG, U or Enter sends files.\n\n"
+        "R starts at zero. Use 8 for history and Shift+L to lock or unlock Home.\n"
+        "On 2 Nodes, Enter shows per-node activity. The optional N5 AUX cannot\n"
+        "receive the bundled C5 image. Check 4 Files then H for WDG receipts.\n"
+        "On 5 WDG, U or Enter sends files. Use one uploader per trip.\n\n"
         "For paired OTA nodes, stop recording and open Nodes. Press I to check\n"
         "versions without updating. Use semicolon or period to select. Press U for\n"
         "that node, or A for all paired base nodes (1-4). Check the target and\n"

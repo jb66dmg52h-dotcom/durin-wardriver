@@ -1,10 +1,10 @@
-# Cardputer ADV 1.2 review build and C5 nodes
+# Cardputer ADV 1.2 and C5 nodes
 
-[1.2 guide](../../docs/adv-120.md) · [Install 1.1](../../docs/releases.md) · [First-time pairing](../../docs/build-and-provision.md)
+[1.2 guide](../../docs/adv-120.md) · [Install 1.2](../../docs/releases.md) · [First-time pairing](../../docs/build-and-provision.md)
 
-Public downloads and the current cluster test stay on **1.1**.
-The separate [browser installer](../../docs/installer.md) builds from
-the verified ADV package during branch checks. It leaves C5s alone.
+Use the [offline installer](../../docs/installer.md) or the ADV ZIP from
+[the 1.2 release](https://github.com/n30nex/durin-wardriver/releases/tag/v1.2). Working C5 0.4.2 nodes can stay
+in place. Back up the card and board before updating.
 
 ## Operation
 

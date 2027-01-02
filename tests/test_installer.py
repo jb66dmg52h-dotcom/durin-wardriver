@@ -14,6 +14,7 @@ from zipfile import ZipFile
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 import build_installer as installer
+import stage_downloads as downloads
 
 SHA = "ab" * 20
 NAME = "durin-cardputer-adv"
@@ -104,6 +105,42 @@ class Installer(unittest.TestCase):
             self.assertEqual(address, part["address"])
             self.assertEqual(self.files[name], b64decode(part["data"]))
         subprocess.run(["node", str(ROOT / "tests/test_installer.mjs"), str(page)], check=True)
+
+    def test_downloads_match_the_same_build(self):
+        self.package()
+        # The installer test fixture uses a placeholder second checksum.
+        node = self.folder / "durin-xiao-esp32c5.zip"
+        node.write_bytes(b"synthetic second package")
+        self.checks.write_bytes(downloads.manifest({
+            name: (self.folder / name).read_bytes() for name in (NAME + ".zip", node.name)
+        }))
+        html = self.folder / "installer"
+        out = self.folder / "downloads"
+        installer.build(self.folder, html, SHA)
+        def stage():
+            downloads.stage(self.folder, html, out, SHA, "sample/durin")
+        stage()
+        names = (NAME + ".zip", node.name, NAME + ".html", "durin-display.html", "QUICK-START.txt")
+        self.assertEqual({p.name for p in out.iterdir()}, {*names, "SHA256SUMS.txt"})
+        expected = "".join(f"{sha256((out / n).read_bytes()).hexdigest()}  {n}\n" for n in names)
+        self.assertEqual((out / "SHA256SUMS.txt").read_bytes(), expected.encode())
+        self.assertIn(f"sample/durin/blob/{SHA}/", (out / "QUICK-START.txt").read_text())
+        self.assertEqual((out / installer.HTML).read_bytes(), (html / installer.HTML).read_bytes())
+        unknown = out / "private.csv"
+        unknown.write_bytes(b"unrelated")
+        with self.assertRaisesRegex(ValueError, "dedicated"):
+            stage()
+        self.assertEqual(unknown.read_bytes(), b"unrelated")
+        page = html / installer.HTML
+        page.write_bytes(page.read_bytes().replace(SHA.encode(), b"0" * 40))
+        with self.assertRaisesRegex(ValueError, "Installer checksum"):
+            stage()
+        (html / "SHA256SUMS.txt").write_bytes(downloads.manifest({installer.HTML: page.read_bytes()}))
+        with self.assertRaisesRegex(ValueError, "Installer and USB"):
+            stage()
+        node.write_bytes(b"different")
+        with self.assertRaisesRegex(ValueError, "Firmware archive"):
+            stage()
 
 
 if __name__ == "__main__":

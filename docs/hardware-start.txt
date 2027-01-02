@@ -3,8 +3,8 @@ Cardputer ADV @ADV@   |   XIAO ESP32-C5 @C5@
 Commit @COMMIT@
 Build @BUILD@
 
-BRANCH REVIEW ONLY. Keep the main test cluster on release 1.1.
-Use these checks on a separate backed-up bench setup.
+This kit is for bench checks. Back up the device and use a spare card.
+For the public downloads and installation guide, see @BASE@/docs/releases.md.
 
 1   INSTALL THE ADV
 
@@ -39,7 +39,8 @@ Use these checks on a separate backed-up bench setup.
     WDG decides points. Skip U and Enter here to avoid starting an upload.
     If you see Queued at WDG, Review needed or Files on hold, keep
     the log and receipt together. Open 4 Files, select the log and
-    press H for offline history.
+    press H for offline history. If you use RCR Drive, import all CSV
+    parts of the same trip together. Avoid duplicate submissions.
 
 4   CHECK THE 1.2 CONTROLS
 

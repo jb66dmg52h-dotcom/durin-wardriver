@@ -1,31 +1,39 @@
 # Durin Wardriver
 
-**ADV 1.2 in review · C5 0.4.2** · [1.2 guide](docs/adv-120.md) · [1.2 bench checks](docs/hardware-performance.md#adv-12-bench-checks) · [Installer preview](docs/installer.md)
+**Cardputer ADV 1.2 · XIAO ESP32-C5 0.4.2**
 
-**Use [1.1](https://github.com/n30nex/durin-wardriver/releases/tag/v1.1) for the current cluster test.**
-The 1.2 release is on hold during the 1.1 hardware follow-up.
-[Install 1.1](docs/releases.md) · [1.1 guide](docs/adv-110.md)
+[Download the offline ADV installer](https://github.com/n30nex/durin-wardriver/releases/download/v1.2/durin-cardputer-adv.html) · [Other downloads](https://github.com/n30nex/durin-wardriver/releases/tag/v1.2) · [Quick guide](docs/adv-120.md)
 
-On 1.2, the ADV reads local rows back before counting them. **FILES**
-includes the cluster CSV. **R** starts at zero and **8** keeps earlier trips.
-Open **2 Nodes** for confirmed rows per peer and [N5 diagnostics](docs/node-ota.md#what-aux-and-lost-mean).
-**Shift+L** locks Home. **6 Settings** has brightness and sign-in controls.
-**2 Nodes** explains what to do after a version check.
-An unexpected restart opens a review screen when recovery needs attention.
-**Check your version before cleanup.** In **4 Files**, **Shift+D** previews
-verified uploads on 1.2. On 1.1 it can delete all logs.
+**Already paired? Update only the ADV.** Back up the SD card and settings.
+[Verify the download](https://github.com/n30nex/durin-wardriver/releases/download/v1.2/SHA256SUMS.txt)
+and open the HTML file in desktop Chrome or Edge with a USB data cable.
+Check the physical board before confirming. The installer is for an
+8 MiB M5Stack Cardputer ADV with a matching or blank partition table.
 
-## Released firmware and everyday controls
+- [ADV ZIP](https://github.com/n30nex/durin-wardriver/releases/download/v1.2/durin-cardputer-adv.zip) for manual USB installation with esptool
+- [XIAO ESP32-C5 ZIP](https://github.com/n30nex/durin-wardriver/releases/download/v1.2/durin-xiao-esp32c5.zip) for first setup or recovery only. It resets OTA slot selection.
+- [Install and back up](docs/releases.md) · [Offline instructions](https://github.com/n30nex/durin-wardriver/releases/download/v1.2/QUICK-START.txt) · [First-time pairing](docs/build-and-provision.md)
 
-Already paired? Install **[the ADV package](https://github.com/n30nex/durin-wardriver/releases/download/v1.1/durin-cardputer-adv.zip)**
-and leave your working C5 0.4.2 nodes in place.
-[Verify the download](https://github.com/n30nex/durin-wardriver/releases/download/v1.1/SHA256SUMS.txt) before flashing.
 This release belongs to the n30nex fork. [PR #5](https://github.com/jb66dmg52h-dotcom/durin-wardriver/pull/5)
-tracks the upstream review.
+tracks upstream review. Physical 1.2 checks and live WDG confirmation remain open.
 
-![Simulated ADV recording, saved trip, write alert and trip totals](docs/durin-1.1-display.png)
+## What's new in 1.2
 
-[Download the interactive display preview](https://github.com/n30nex/durin-wardriver/releases/download/v1.1/Durin-1.1-display.html)
+The ADV reads back each new local CSV row before counting it. **FILES**
+includes the cluster CSV. **R** starts a fresh trip at zero. **8** retains
+previous trips. Open **2 Nodes** for saved rows per peer and
+[N5 details](docs/node-ota.md#what-aux-and-lost-mean).
+
+**Shift+L** locks Home. **6 Settings** has Day, Dim and Night modes.
+After an interruption, **RESTART REVIEW** explains what to check.
+**Check your version before cleanup.** In **4 Files**, **Shift+D** previews
+verified uploads on 1.2. On 1.1 that shortcut can delete all logs.
+
+## Everyday controls
+
+![Simulated ADV recording, saved totals, fresh trip and N5 details](docs/durin-1.2-display.png)
+
+[Download the interactive display preview](https://github.com/n30nex/durin-wardriver/releases/download/v1.2/durin-display.html)
 and open it in a browser. It uses sample totals and works offline.
 
 The ADV starts stopped. Check the card, nodes, GPS and battery on the
@@ -35,8 +43,9 @@ opening screen. If it flags the last trip, press **8** before starting another.
 | --- | --- |
 | **1** Home | See AP, node, BT, Mesh, duplicate, CSV and file totals plus GPS coverage. **T** checks storage while stopped. |
 | **R** / **S** | Start a new trip or stop and see the final totals. Wait for **FINISHING** to clear. |
-| **2** Nodes | Check which paired boards are online. |
-| **6** Settings | Toggle **TRIP BEEP** for optional warnings. Sound starts off. |
+| **Shift+L** | Lock or unlock Home. Unlock before stopping. |
+| **2** Nodes | See confirmed rows. Select a node and press **Enter** for details. |
+| **6** Settings | Change **DISPLAY** or enable **TRIP BEEP** for optional warnings. |
 | **5** WDG | Review upload results. **U** or **Enter** sends pending files. |
 | **4** Files | Select a log and press **H** for its local receipt. **E** ejects the card. |
 
@@ -47,8 +56,7 @@ the service returned. Only WDG can confirm your score.
 
 **SAVED** requires a verified summary and no reported storage errors.
 For **PARTIALLY SAVED**, **SAVE FAILED** or **INTERRUPTED**, keep the card
-and [review the totals](docs/adv-110.md#what-was-saved). Board testing and
-live WDG verification remain open. Use the controls while parked.
+and [review the totals](docs/adv-120.md#what-was-saved). Use the controls while parked.
 
 ### Setup and support
 

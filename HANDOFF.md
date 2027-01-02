@@ -1,11 +1,10 @@
 # Project handoff for local work
 
-Keep the test cluster on 1.1 during field follow-up. The [ADV 1.2 review build](docs/adv-120.md)
-and [browser installer](docs/installer.md) are for separate bench validation.
-Keep 1.2 unpublished while investigating saves, restarts and N5. Use a spare SD card and
-the [1.2 checklist](docs/hardware-performance.md#adv-12-bench-checks) for the follow-up.
+[Durin 1.2](https://github.com/n30nex/durin-wardriver/releases/tag/v1.2) includes the [offline installer](docs/installer.md)
+and both USB packages. Use a spare SD card and the [1.2 checklist](docs/hardware-performance.md#adv-12-bench-checks)
+to verify saves, restarts and N5 on hardware. Physical validation remains open.
 
-Start with the [ADV 1.1 quick guide](docs/adv-110.md) and
+Start with the [ADV 1.2 quick guide](docs/adv-120.md) and
 [installation instructions](docs/releases.md). Existing C5 0.4.2 nodes
 need no update. For physical tests, use the [hardware handoff](docs/releases.md#hardware-handoff).
 Keep credentials and raw logs private.

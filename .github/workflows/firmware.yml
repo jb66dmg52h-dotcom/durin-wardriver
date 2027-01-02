@@ -39,28 +39,31 @@ jobs:
           python tests/test_release.py
       - name: Check the handoff against the clean build and both configured versions
         run: python tools/prepare_handoff.py
-      - name: Stage the two verified downloads and their checksums
-        if: github.event_name == 'release' || github.event_name == 'workflow_dispatch'
+      - name: Build the installer and stage downloads from the checked USB package
+        run: |
+          npm ci --prefix tools/installer --ignore-scripts --no-audit --no-fund
+          python tests/test_installer.py
+          python tools/build_installer.py
+          node tests/test_installer.mjs artifacts/installer/durin-cardputer-adv.html
+          python tools/stage_downloads.py
+          (cd artifacts/downloads && sha256sum -c SHA256SUMS.txt)
+      - name: Stage the verified public downloads and their checksums
+        if: github.event_name != 'pull_request'
         id: bundle
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: durin-firmware-${{ github.run_attempt }}
           path: |
-            artifacts/release/durin-cardputer-adv.zip
-            artifacts/release/durin-xiao-esp32c5.zip
-            artifacts/release/SHA256SUMS.txt
+            artifacts/downloads/durin-cardputer-adv.zip
+            artifacts/downloads/durin-xiao-esp32c5.zip
+            artifacts/downloads/durin-cardputer-adv.html
+            artifacts/downloads/durin-display.html
+            artifacts/downloads/QUICK-START.txt
+            artifacts/downloads/SHA256SUMS.txt
           if-no-files-found: error
           compression-level: 0
           retention-days: 7
-      # A temporary review build only. The release job consumes a separate bundle.
-      - name: Test and build the offline ADV installer from the checked USB package
-        if: github.event_name != 'release'
-        run: |
-          npm ci --prefix tools/installer --ignore-scripts --no-audit --no-fund
-          python tests/test_installer.py
-          python tools/build_installer.py
-          (cd artifacts/installer && sha256sum -c SHA256SUMS.txt)
-      - name: Retain the installer preview for seven days
+      - name: Retain the branch installer for seven days
         if: github.event_name != 'release'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -157,9 +160,10 @@ jobs:
           repo = os.environ["GITHUB_REPOSITORY"]
           tag = os.environ["RELEASE_TAG"]
           release = "releases/" + os.environ["RELEASE_ID"]
-          files = ["durin-cardputer-adv.zip", "durin-xiao-esp32c5.zip", "SHA256SUMS.txt"]
+          files = ["durin-cardputer-adv.zip", "durin-xiao-esp32c5.zip", "durin-cardputer-adv.html",
+                   "durin-display.html", "QUICK-START.txt", "SHA256SUMS.txt"]
           hashes = {f: hashlib.sha256(Path(f).read_bytes()).hexdigest() for f in files}
-          if Path(files[-1]).read_bytes() != "".join(f"{hashes[f]}  {f}\n" for f in files[:2]).encode():
+          if Path(files[-1]).read_bytes() != "".join(f"{hashes[f]}  {f}\n" for f in files[:-1]).encode():
               raise SystemExit("Release checksum mismatch")
 
           def api(path):
@@ -183,4 +187,4 @@ jobs:
               subprocess.run(["gh", "release", "upload", "--repo", repo, "--", tag, *missing], check=True)
               if pending():
                   raise SystemExit("Release assets incomplete")
-          print("Verified both firmware ZIPs and checksums on the release")
+          print("Verified both firmware ZIPs, installer, display, guide and checksums on the release")

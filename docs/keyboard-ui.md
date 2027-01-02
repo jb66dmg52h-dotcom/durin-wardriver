@@ -1,8 +1,8 @@
 # Keyboard dashboard
 
-## Cardputer ADV 1.2 review build
+## Cardputer ADV 1.2
 
-[Released 1.1 controls](adv-110.md) differ. On 1.1 **Shift+D** opens Delete All.
+[Older 1.1 controls](adv-110.md) differ. On 1.1 **Shift+D** opens Delete All.
 On 1.2 **RESTART REVIEW** can appear before the regular startup panel.
 Use **8** for trip history, **6** for settings, **T** for a storage check or
 **1** to dismiss. Start shortcuts and G0 are blocked during review.

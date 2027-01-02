@@ -1,12 +1,12 @@
 # Cardputer ADV and XIAO C5 performance
 
-For everyday use, see the [1.1 quick guide](adv-110.md). The checks below
-are optional bench procedures. Physical validation of ADV 1.1 on an
+For everyday use, see the [1.2 quick guide](adv-120.md). The checks below
+are optional bench procedures. Physical validation of ADV 1.2 on an
 assembled cluster remains open.
 
 ## ADV 1.2 bench checks
 
-Keep the current 1.1 cluster test separate. Use a spare ADV and a backed-up
+Use a spare ADV and a backed-up
 card with disposable settings and logs. Mark each step as passed, failed
 or skipped. Do not send credentials, raw logs or card images.
 
@@ -142,7 +142,7 @@ The [Cardputer ADV pinout](https://docs.m5stack.com/en/core/Cardputer-Adv)
 places a 240 × 135 LCD on a separate SPI bus and shares GPIO38 between
 backlight control and RGB power. Keep the existing 20 MHz display clock.
 Stop LED writes with the screen asleep and avoid repeating a steady color.
-For the 1.2 review build, Day keeps the existing steady output. Dim and
+On 1.2, Day keeps the existing steady output. Dim and
 Night use the [M5GFX ADV backlight frequency](https://github.com/m5stack/M5GFX/blob/master/src/board_detect/m5/generated/esp32s3_board_data.hpp#L948-L975)
 of 256 Hz with 8-bit duties of 112 and 32. The firmware blanks RGB before
 switching to PWM and returns to steady full brightness if setup fails.

@@ -2,7 +2,7 @@
 
 ## Read the 1.2 status guide
 
-The [ADV 1.2 branch](adv-120.md) retains C5 0.4.2 and the existing OTA
+The [ADV 1.2 release](adv-120.md) retains C5 0.4.2 and the existing OTA
 protocol. On **2 Nodes** select a row, press **I** while stopped and wait
 for results. A check reads firmware information without writing an image.
 
@@ -62,10 +62,10 @@ separate from trip totals and SD errors.
 
 ## Routine updates over the air
 
-If you already use Durin OTA, install **only** `durin-cardputer-adv.zip`
-from the [release](releases.md) on the ADV. Leave the C5s assembled. The
+If you already use Durin OTA, [update only the ADV](releases.md) using
+the offline installer or the ADV ZIP. Leave the C5s assembled. The
 matching application is embedded in the ADV. No SD file or C5 USB flash
-is needed. ADV 0.50 through [1.1](adv-110.md) use C5 0.4.2 and
+is needed. ADV 0.50 through [1.2](adv-120.md) use C5 0.4.2 and
 can update earlier Durin OTA builds. If your C5s already run 0.4.2,
 leave them in place.
 The optional auxiliary node 5 is always excluded.
