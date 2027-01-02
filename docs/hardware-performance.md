@@ -1,8 +1,21 @@
 # Cardputer ADV and XIAO C5 performance
 
-For everyday use, see the [1.2 quick guide](adv-120.md). The checks below
-are optional bench procedures. Physical validation of ADV 1.2 on an
+For everyday use, see the [1.2.1 quick guide](adv-120.md). The checks below
+are optional bench procedures. Physical validation of ADV 1.2.1 on an
 assembled cluster remains open.
+
+## ADV 1.2.1 storage retest
+
+Keep a copy of the original card. Use a spare card and update only the ADV.
+On a stationary authorized bench, press **T** and check for **READY**. Start
+with **R**. During a run lasting at least two minutes, switch between **1**
+and **8** while totals change. Check response near 50 rows and beyond 150.
+Press **S** once as the count changes. Verify **FINISHING** clears, compare
+the two files as described below, then start again and check for zero totals.
+If the ADV shows **WRITE ALERT**, record the first line of detail immediately,
+then press **S** and record **8** before restarting. Keep the card intact.
+Report any reset separately from a manual power cycle. A checkpoint can lag
+the files. Share only the error text and aggregate counts.
 
 ## ADV 1.2 bench checks
 
@@ -192,7 +205,7 @@ serial output can contain private information.
 | `reset`, `battery_mv` | ESP reset reason code and smoothed battery ADC estimate. Verify rail dips with an instrument. |
 | `heap`, `largest`, `minimum`, `canvas` | Internal byte-addressable heap in bytes, largest block, low-water mark and whether the canvas is allocated. Compare against the [ESP-IDF heap metrics](https://docs.espressif.com/projects/esp-idf/en/v5.5.4/esp32s3/api-reference/system/heap_debug.html). |
 | `frames`, `skipped`, `rows`, `present_max_us` | Buffered UI refreshes, ones with no transfer, rows sent and peak comparison plus transfer time. Pixel bytes equal the row delta × 480. Boot, screen blanking and direct drawing are excluded. |
-| `sd_hz`, `flushes`, `flush_max_us` | Selected SD mount clock, scheduled or forced log flushes and peak flush call duration. This does not measure every filesystem operation or guarantee power-loss durability. |
+| `sd_hz`, `flushes`, `flush_max_us` | Selected SD mount clock, completed local block attempts and peak worker time for one block including readback. Queue wait is excluded. This does not measure every filesystem operation or guarantee power-loss durability. |
 | `keypad`, `polls`, `errors`, `overflows`, `recoveries` | Ready state, serviced polls, runtime I/O errors, FIFO overflows and successful reinitializations. |
 | `writer`, `inbox` | ADV 0.49 node writer task and receive queue initialization. Use `!CHECK` while stopped to test storage. |
 

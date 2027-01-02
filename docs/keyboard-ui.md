@@ -1,9 +1,9 @@
 # Keyboard dashboard
 
-## Cardputer ADV 1.2
+## Cardputer ADV 1.2.1
 
 [Older 1.1 controls](adv-110.md) differ. On 1.1 **Shift+D** opens Delete All.
-On 1.2 **RESTART REVIEW** can appear before the regular startup panel.
+On 1.2.1 **RESTART REVIEW** can appear before the regular startup panel.
 Use **8** for trip history, **6** for settings, **T** for a storage check or
 **1** to dismiss. Start shortcuts and G0 are blocked during review.
 
@@ -27,7 +27,7 @@ leaves the ADV stopped. **1** closes the panel.
 | **8** | Trip Stats. **;** and **.** browse saved trips. **Enter** returns home. |
 | **Tab** / **Opt** | Next page or page menu. Check the highlighted action before pressing Enter. |
 
-See the [1.2 guide](adv-120.md), [ADV manual](../firmware/adv-wardriver/README.md),
+See the [1.2.1 guide](adv-120.md), [ADV manual](../firmware/adv-wardriver/README.md),
 [node controls](adv-050.md) and [file history](adv-051.md). The first
 keypress wakes a sleeping display.
 

@@ -97,7 +97,12 @@ public:
 
     // Count successful writes only. A node row is also one AP row.
     void row(Row kind, bool hasGps) {
-        if (!live() && !(finishing() && kind == Row::Node)) return;
+        if (live() || (finishing() && kind == Row::Node)) confirmedLocal(kind, hasGps, false);
+    }
+    // Only a previously admitted, verified local block may arrive after Stop.
+    void confirmedLocal(Row kind, bool hasGps, bool first) {
+        if (!live() && !finishing()) return;
+        if (first) ++current.files;
         ++current.rows;
         if (hasGps) ++current.gpsRows;
         if (kind == Row::Bluetooth) ++current.bt;
@@ -124,7 +129,7 @@ public:
     }
 
     // Only the main loop touches the archive. Freeze elapsed time at Stop,
-    // then wait for this trip's pending node writes before the final save.
+    // then drain local and node writes before the final save.
     template <class Card>
     void service(Card &card, Sample sample, bool busy) {
         if (busy) return;

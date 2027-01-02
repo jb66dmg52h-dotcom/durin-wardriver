@@ -1,5 +1,5 @@
-DURIN 1.2    /    QUICK START
-M5Stack Cardputer ADV 1.2    |    XIAO ESP32-C5 0.4.2
+DURIN 1.2.1    /    QUICK START
+M5Stack Cardputer ADV 1.2.1    |    XIAO ESP32-C5 0.4.2
 
 UPDATE THE ADV
 
@@ -42,9 +42,12 @@ SAVE FAILED       A write failed and no successful rows were counted.
 INTERRUPTED       Recovered checkpoint. Totals may be incomplete.
 CHECK HISTORY     Preserve the card and check the trip archive.
 
-Copy unconfirmed totals before restarting. For WRITE ALERT, stop,
-wait for writes to finish and back up the card. Open 4 Files and
-press E. Wait for SAFE TO REMOVE SD before removing it.
+Counts can jump as small groups of rows finish saving. For WRITE ALERT,
+photograph the bottom line. Press S once and keep the ADV powered while
+FINISHING is visible. Check 8 before rebooting. Note the first error
+and totals. Open 4 Files and press E. Wait for SAFE TO REMOVE SD,
+then back up the entire card. Keep numbered WD_ files and CL files.
+INTERRUPTED shows the last checkpoint. Check the CSVs for later rows.
 
 5 WDG shows results. U or Enter sends pending files. Use 4 Files and H
 for history. Keep queued or uncertain files with their receipts.
@@ -52,7 +55,7 @@ For RCR Drive, use Drives > Import CSV. Select all AP, CL and BT files
 of one trip together. Do not send the same trip through both devices.
 
 6 Settings controls display brightness, night mode and trip beeps.
-Shift+D in Files on 1.2 previews verified uploads for cleanup. Press
+Shift+D in Files on 1.2.1 previews verified uploads for cleanup. Press
 Backspace to cancel. On 1.1 this shortcut can delete every log.
 
 Installation, pairing and the hardware checklist

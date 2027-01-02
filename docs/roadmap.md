@@ -1,8 +1,15 @@
 # Durin roadmap
 
-[Durin 1.2](https://github.com/n30nex/durin-wardriver/releases/tag/v1.2) is available on the n30nex fork.
+[Durin 1.2.1](https://github.com/n30nex/durin-wardriver/releases/tag/v1.2.1) is available on the n30nex fork.
 [Upstream PR #5](https://github.com/jb66dmg52h-dotcom/durin-wardriver/pull/5)
 tracks the changes. C5 stays at 0.4.2. See the [installation guide](releases.md).
+
+## ADV 1.2.1
+
+The ADV moves local CSV writes and readback off the keyboard loop, reuses
+verified journal work and shows the first failing storage step. A
+[physical retest](hardware-performance.md#adv-121-storage-retest) is still
+needed to confirm responsiveness and reconcile both CSVs after Stop.
 
 ## ADV 1.2
 

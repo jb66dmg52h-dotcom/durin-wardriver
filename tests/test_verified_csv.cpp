@@ -1,5 +1,5 @@
 #include "csv_file.h"
-#include "verified_csv.h"
+#include "csv_batch.h"
 #include <cassert>
 #include <cstdio>
 #include <string>
@@ -95,6 +95,64 @@ void simulated() {
     assert(card.writes == count);
 }
 
+void blocks() {
+    Memory card;
+    size_t end = 0;
+    Batch b{};
+    unsigned saved = 0, polls = 0;
+    auto count = [&](Row r) {
+        assert(r.signature == ++saved && r.peer == noPeer && !r.bluetooth && r.gps);
+    };
+    std::string expected(header);
+    std::string payload(135, 'X');
+    payload += "\r\n";
+    for (unsigned i = 0; i < 200;) {
+        assert(b.start(path, end, header, sizeof(header) - 1));
+        assert(!b.push("bad", 3, {1, noPeer, false, true}));
+        while (i < 200 && b.room()) {
+            assert(!b.contains(i + 1));
+            assert(b.push(payload.data(), payload.size(), {++i, noPeer, false, true}));
+            expected += payload;
+            assert(b.contains(i));
+        }
+        assert(b.pending() && !b.finish(Error::None, end, count));
+        b.sealed = true;
+        // Many loop polls while the worker is held. No new result may
+        // overwrite the sealed block, advance the offset or inflate totals.
+        const size_t before = end;
+        for (unsigned wait = 0; wait < 100; ++wait) {
+            assert(!b.room() && b.pending() && b.contains(i) && saved < i);
+            assert(!b.start(path, end, header, sizeof(header) - 1));
+            assert(!b.push(row, sizeof(row) - 1, {i, noPeer, false, true}));
+            ++polls;
+        }
+        Error result = b.persist(card);
+        assert(result == Error::None && end == before && saved < i);
+        assert(b.finish(result, end, count) && end == expected.size() && saved == i);
+        assert(!b.finish(result, end, count) && !b.pending() && b.room());
+    }
+    assert(card.bytes == expected && saved == 200 && card.writes < 40 && polls >= 2500);
+    const size_t before = end;
+    for (auto fault : {Memory::NoOpen, Memory::Short, Memory::Sync, Memory::ReadClose, Memory::Corrupt}) {
+        Memory copy = card;
+        copy.fault = fault;
+        assert(b.start(path, end, header, sizeof(header) - 1));
+        for (unsigned i = 0; i < 3; ++i)
+            assert(b.push(row, sizeof(row) - 1, {201 + i, noPeer, true, true}));
+        b.sealed = true;
+        auto error = b.persist(copy);
+        assert(error != Error::None && b.finish(error, end, count));
+        assert(end == before && saved == 200 && !b.contains(201) && !b.pending());
+    }
+    std::string maximum(Batch::maxRow - 2, 'x');
+    maximum += "\r\n";
+    assert(b.start(path, 0, maximum.data(), maximum.size()) && b.room(3));
+    for (uint8_t peer = 0; peer < 3; ++peer)
+        assert(b.push(maximum.data(), maximum.size(), {1, peer, false, true}));
+    assert(!b.room() && b.used == sizeof(b.bytes));
+    printf("Local CSV blocks PASS: 200 rows, %u verified writes, %u pending polls\n", card.writes, polls);
+}
+
 void nativeFile() {
     char name[96];
     snprintf(name, sizeof(name), "tests/build/csv-%ld.tmp", static_cast<long>(getpid()));
@@ -116,6 +174,7 @@ void nativeFile() {
 
 int main() {
     simulated();
+    blocks();
     nativeFile();
     puts("Local CSV sync, close, readback, exclusive create and changed length PASS");
 }

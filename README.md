@@ -1,25 +1,31 @@
 # Durin Wardriver
 
-**Cardputer ADV 1.2 · XIAO ESP32-C5 0.4.2**
+**Cardputer ADV 1.2.1 · XIAO ESP32-C5 0.4.2**
 
-[Download the offline ADV installer](https://github.com/n30nex/durin-wardriver/releases/download/v1.2/durin-cardputer-adv.html) · [Other downloads](https://github.com/n30nex/durin-wardriver/releases/tag/v1.2) · [Quick guide](docs/adv-120.md)
+[Download the offline ADV installer](https://github.com/n30nex/durin-wardriver/releases/download/v1.2.1/durin-cardputer-adv.html) · [Other downloads](https://github.com/n30nex/durin-wardriver/releases/tag/v1.2.1) · [Quick guide](docs/adv-120.md)
 
 **Already paired? Update only the ADV.** Back up the SD card and settings.
-[Verify the download](https://github.com/n30nex/durin-wardriver/releases/download/v1.2/SHA256SUMS.txt)
+[Verify the download](https://github.com/n30nex/durin-wardriver/releases/download/v1.2.1/SHA256SUMS.txt)
 and open the HTML file in desktop Chrome or Edge with a USB data cable.
 Check the physical board before confirming. The installer is for an
 8 MiB M5Stack Cardputer ADV with a matching or blank partition table.
 
-- [ADV ZIP](https://github.com/n30nex/durin-wardriver/releases/download/v1.2/durin-cardputer-adv.zip) for manual USB installation with esptool
-- [XIAO ESP32-C5 ZIP](https://github.com/n30nex/durin-wardriver/releases/download/v1.2/durin-xiao-esp32c5.zip) for first setup or recovery only. It resets OTA slot selection.
-- [Install and back up](docs/releases.md) · [Offline instructions](https://github.com/n30nex/durin-wardriver/releases/download/v1.2/QUICK-START.txt) · [First-time pairing](docs/build-and-provision.md)
+- [ADV ZIP](https://github.com/n30nex/durin-wardriver/releases/download/v1.2.1/durin-cardputer-adv.zip) for manual USB installation with esptool
+- [XIAO ESP32-C5 ZIP](https://github.com/n30nex/durin-wardriver/releases/download/v1.2.1/durin-xiao-esp32c5.zip) for first setup or recovery only. It resets OTA slot selection.
+- [Install and back up](docs/releases.md) · [Offline instructions](https://github.com/n30nex/durin-wardriver/releases/download/v1.2.1/QUICK-START.txt) · [First-time pairing](docs/build-and-provision.md)
 
 This release belongs to the n30nex fork. [PR #5](https://github.com/jb66dmg52h-dotcom/durin-wardriver/pull/5)
-tracks upstream review. Physical 1.2 checks and live WDG confirmation remain open.
+tracks upstream review. Physical 1.2.1 checks and live WDG confirmation remain open.
 
-## What's new in 1.2
+## What's new in 1.2.1
 
-The ADV reads back each new local CSV row before counting it. **FILES**
+**Update the ADV only.** The keyboard and display can run while the SD worker
+saves and verifies a small group of local rows. Totals update together.
+**S** waits for pending writes before closing the trip. If **WRITE ALERT**
+appears, note the bottom line, press **S**, wait for **FINISHING** to clear
+and [check both CSVs](docs/storage.md#csv-save-checks-in-12) before restarting.
+
+**FILES**
 includes the cluster CSV. **R** starts a fresh trip at zero. **8** retains
 previous trips. Open **2 Nodes** for saved rows per peer and
 [N5 details](docs/node-ota.md#what-aux-and-lost-mean).
@@ -33,7 +39,7 @@ verified uploads on 1.2. On 1.1 that shortcut can delete all logs.
 
 ![Simulated ADV recording, saved totals, fresh trip and N5 details](docs/durin-1.2-display.png)
 
-[Download the interactive display preview](https://github.com/n30nex/durin-wardriver/releases/download/v1.2/durin-display.html)
+[Download the interactive display preview](https://github.com/n30nex/durin-wardriver/releases/download/v1.2.1/durin-display.html)
 and open it in a browser. It uses sample totals and works offline.
 
 The ADV starts stopped. Check the card, nodes, GPS and battery on the
@@ -60,7 +66,7 @@ and [review the totals](docs/adv-120.md#what-was-saved). Use the controls while 
 
 ### Setup and support
 
-- [Copy one trip into RCR Drive](docs/storage.md#copy-one-trip-into-rcr-drive) (ADV 1.1 and 1.2)
+- [Copy one trip into RCR Drive](docs/storage.md#copy-one-trip-into-rcr-drive) (ADV 1.1 through 1.2.1)
 - [First-time pairing](docs/build-and-provision.md) and [C5 updates over the air](docs/node-ota.md)
 - [Wi-Fi and WDG setup](firmware/adv-wardriver/README.md#upload-configuration) and [held uploads](docs/adv-051.md)
 - [Trip recovery](docs/adv-052.md), [optional USB diagnostics](docs/adv-054.md) and [hardware checks](docs/hardware-performance.md)

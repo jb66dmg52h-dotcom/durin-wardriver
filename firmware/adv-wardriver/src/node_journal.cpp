@@ -61,26 +61,34 @@ void receiptPath(char (&path)[256],const char *dir,uint8_t node,uint64_t boot) {
 void csvPath(char (&path)[256],const char *dir,uint32_t drive) {
     snprintf(path,sizeof(path),"%s/CL%08lx.CSV",dir,(unsigned long)drive);
 }
-bool finishIntent(const char *dir,const Intent &intent,bool &recovered) {
+bool finishIntent(const char *dir,const Intent &intent,bool &recovered,
+                  const Receipt *known=nullptr,NodeFault *fault=nullptr) {
     if(!intent.generation) return true;
     char ackPath[256],path[256];
     receiptPath(ackPath,dir,intent.node,intent.boot);
     Receipt receipt{};
-    if(!load(ackPath,receipt)) return false;
+    // Only the writer advances receipts. A receipt just read for this
+    // exact job remains current while we checkpoint its intent.
+    if(known) receipt=*known;
+    else if(!load(ackPath,receipt)) return false;
     if(receipt.generation && receipt.seq>=intent.seq) return true;
+    if(fault) *fault=NodeFault::Row;
     csvPath(path,dir,intent.drive);
     bool first=intent.offset==sizeof(headers)-1;
     int fd=open(path,O_RDWR|(first?O_CREAT:0),0666);
     if(fd<0) return false;
     struct stat st{};
-    bool ok=fstat(fd,&st)==0 && (first || st.st_size>=intent.offset);
+    const off_t position=static_cast<off_t>(intent.offset);
+    bool ok=position>=0 && fstat(fd,&st)==0 && (first || st.st_size>=position);
     size_t len=strnlen(intent.row,sizeof(intent.row));
     if(first && ok) ok=write(fd,headers,sizeof(headers)-1)==sizeof(headers)-1;
-    ok=ok && len && len<sizeof(intent.row) && lseek(fd,intent.offset,SEEK_SET)==intent.offset &&
+    ok=ok && len && len<sizeof(intent.row) && lseek(fd,position,SEEK_SET)==position &&
         write(fd,intent.row,len)==(ssize_t)len && fsync(fd)==0;
     if(close(fd)!=0 || !ok) return false;
     receipt.seq=intent.seq;
+    if(fault) *fault=NodeFault::Confirm;
     recovered=checkpoint(ackPath,receipt);
+    if(recovered && fault) *fault=NodeFault::None;
     return recovered;
 }
 }
@@ -91,28 +99,48 @@ bool recoverNodeWrites(const char *dir) {
     bool recovered=false;
     return load(path,last) && finishIntent(dir,last,recovered);
 }
-NodeResult persistNodeRow(const char *dir,NodeWrite &j) {
-    if(mkdir(dir,0777) && errno!=EEXIST) return CL_SD_ERROR;
+NodeResult persistNodeRow(const char *dir,NodeWrite &j,JournalStamp *last) {
+    // Idle packets have no data to save. Do not contend with the operator
+    // browsing files or checking storage while the trip is stopped.
+    if(j.result==CL_INACTIVE || j.result==CL_SD_ERROR) return (NodeResult)j.result;
+    auto fail=[&](NodeFault fault) {
+        j.fault=fault;
+        if(last) *last={};
+        return CL_SD_ERROR;
+    };
+    j.fault=NodeFault::None;
+    const bool warm=last && last->generation && last->drive==j.drive;
+    if(!warm && mkdir(dir,0777) && errno!=EEXIST) return fail(NodeFault::Directory);
     char journal[256],path[256];
     snprintf(journal,sizeof(journal),"%s/DURIN.WAL",dir);
     Intent intent{};
     bool recovered=false;
-    if(!load(journal,intent) || !finishIntent(dir,intent,recovered)) return CL_SD_ERROR;
+    if(!load(journal,intent)) return fail(NodeFault::Recovery);
+    // Read the actual WAL every time. Skip only the preceding receipt
+    // lookup when this writer has just synced that exact intent and ACK.
+    if(!warm || intent.drive!=last->drive || intent.generation!=last->generation ||
+       intent.crc!=last->crc) {
+        if(!finishIntent(dir,intent,recovered)) return fail(NodeFault::Recovery);
+        if(last) *last={};
+    }
     if(recovered && intent.node==j.node && intent.boot==j.boot && intent.seq==j.seq) return CL_SAVED;
     receiptPath(path,dir,j.node,j.boot);
     Receipt receipt{};
-    if(!load(path,receipt)) return CL_SD_ERROR;
+    if(!load(path,receipt)) return fail(NodeFault::Receipt);
     if(receipt.generation && j.seq<=receipt.seq) return CL_DUPLICATE;
     if(j.result==CL_DUPLICATE) {
         receipt.seq=j.seq;
-        return checkpoint(path,receipt)?CL_DUPLICATE:CL_SD_ERROR;
+        return checkpoint(path,receipt)?CL_DUPLICATE:fail(NodeFault::Confirm);
     }
     if(j.result!=CL_QUEUED) return (NodeResult)j.result;
     csvPath(path,dir,j.drive);
     struct stat st{};
-    if(stat(path,&st)!=0 && errno!=ENOENT) return CL_SD_ERROR;
+    if(stat(path,&st)!=0 && errno!=ENOENT) return fail(NodeFault::Size);
     intent.offset=st.st_size ? st.st_size : sizeof(headers)-1;
     intent.boot=j.boot; intent.node=j.node; intent.seq=j.seq; intent.drive=j.drive;
     memcpy(intent.row,j.row,sizeof(intent.row));
-    return checkpoint(journal,intent) && finishIntent(dir,intent,recovered) ? CL_SAVED : CL_SD_ERROR;
+    if(!checkpoint(journal,intent)) return fail(NodeFault::Intent);
+    if(!finishIntent(dir,intent,recovered,&receipt,&j.fault)) return fail(j.fault);
+    if(last) *last={intent.drive,intent.generation,intent.crc};
+    return CL_SAVED;
 }

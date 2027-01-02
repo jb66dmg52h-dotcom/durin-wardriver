@@ -5,7 +5,7 @@
 constexpr const char *PROJECT_NAME = "DURIN";
 constexpr const char *PROJECT_TAGLINE = "WiFi / BLE / MESH / GNSS";
 // Bump for every ADV firmware revision; the splash screen displays this value.
-#define DURIN_ADV_VERSION "1.2"
+#define DURIN_ADV_VERSION "1.2.1"
 constexpr const char *FIRMWARE_VERSION = DURIN_ADV_VERSION;
 constexpr const char *ADV_LABEL = "DURIN ADV " DURIN_ADV_VERSION;
 

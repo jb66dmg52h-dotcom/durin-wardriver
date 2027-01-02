@@ -11,23 +11,35 @@ device stopped. A damaged or missing checkpoint can lose recent totals.
 
 ## CSV save checks in 1.2
 
-A local CSV is created exclusively. A new row is written at the last
-confirmed end of the file. The ADV checks the write, sync and close
-results. It then opens the file afresh, verifies its length and compares
-the appended bytes. A failed check stops additional local appends to
-that file. The ADV keeps its original name and flags the trip. After
-Stop, **8** can show the failing stage during the same boot. A saved
-summary preserves the warning across a restart.
+In 1.2.1 the ADV shares one SD worker between five peer slots and one
+local block. The controls hand off up to eight rows in 1,280 bytes at a
+time. When full, the loop leaves the next result in place until the
+worker returns. The first block creates the file exclusively and includes
+both headers. Each block starts at the last confirmed length. The worker
+checks the write, sync and close, reopens the CSV and compares every new
+byte. The ADV counts only confirmed rows. A failed check freezes that
+local file under its original name. Never append to an uncertain tail.
 
-The separate node journal already checks completion before counting a
-saved row. The first successful row in a local or cluster CSV adds one
-to **FILES**. Check all CSVs belonging to the same trip, excluding two
-headers in each. Verification is a point-in-time filesystem check.
-Back up the card if any warning appears.
+The node journal still syncs the intent, CSV and receipt separately. The
+worker reads the journal from disk on each active request. When it matches
+the exact intent just completed, the worker skips the redundant check of
+the preceding receipt. It still reads the incoming peer's receipt. Stop
+waits for both paths before finalizing the trip. The trip archive and CSV
+formats are unchanged.
+
+On **WRITE ALERT**, photograph the lower line before rebooting. Press **S**
+and leave power connected through **FINISHING**. Check **8** for the first
+failure during that boot. **INTERRUPTED** shows a recovered checkpoint
+that may omit later writes. A saved checkpoint carries only the error flag.
+Use **4 Files → E** and wait for **SAFE TO REMOVE SD**. Back up the whole
+card with receipts. Count data records after the two header lines in each
+local and cluster CSV for that trip. **NODE AP** is included in **AP ROWS**.
+Each CSV contributes to **FILES** once it has a confirmed row. Mesh logs
+are separate. A successful readback checks the file at that moment.
 
 ## Copy one trip into RCR Drive
 
-ADV 1.1 and 1.2 use the same WiGLE 1.6 CSV format. Use an RCR Drive build
+ADV 1.1 through 1.2.1 use the same WiGLE 1.6 CSV format. Use an RCR Drive build
 with multi-file import. Choosing **Cardputer ADV + C5** in the app leaves
 Start and Stop on the ADV. No live phone link or node update is required.
 

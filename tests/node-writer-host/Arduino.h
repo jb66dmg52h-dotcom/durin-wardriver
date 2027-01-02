@@ -2,13 +2,15 @@
 // Minimal FreeRTOS surface for the worker startup test only.
 #include <cassert>
 #include <cstddef>
+static unsigned long micros() { return 0; }
 
 using QueueHandle_t = int *;
 constexpr int pdPASS = 1, pdTRUE = 1, portMAX_DELAY = 0x7fffffff;
 static int allocations, liveQueues, tasks, failAt;
 static bool failTask;
 
-static QueueHandle_t xQueueCreate(size_t, size_t) {
+static QueueHandle_t xQueueCreate(size_t depth, size_t) {
+    assert(depth == 6); // Five peers plus a reserved local block.
     if (++allocations == failAt) return nullptr;
     ++liveQueues;
     return new int(0);

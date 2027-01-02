@@ -1,14 +1,14 @@
-# Cardputer ADV 1.2 and C5 nodes
+# Cardputer ADV 1.2.1 and C5 nodes
 
-[1.2 guide](../../docs/adv-120.md) · [Install 1.2](../../docs/releases.md) · [First-time pairing](../../docs/build-and-provision.md)
+[1.2.1 guide](../../docs/adv-120.md) · [Install 1.2.1](../../docs/releases.md) · [First-time pairing](../../docs/build-and-provision.md)
 
 Use the [offline installer](../../docs/installer.md) or the ADV ZIP from
-[the 1.2 release](https://github.com/n30nex/durin-wardriver/releases/tag/v1.2). Working C5 0.4.2 nodes can stay
+[the 1.2.1 release](https://github.com/n30nex/durin-wardriver/releases/tag/v1.2.1). Working C5 0.4.2 nodes can stay
 in place. Back up the card and board before updating.
 
 ## Operation
 
-On 1.2, **RESTART REVIEW** appears for an interrupted trip, a problematic
+On 1.2.1, **RESTART REVIEW** appears for an interrupted trip, a problematic
 stored summary, an unresolved settings recovery or a detected fault reset.
 Use **8** to review totals, **T** for a storage check or **1** to dismiss.
 The ADV stays stopped until you deliberately start a new trip.
@@ -130,7 +130,7 @@ sounds use their existing controls.
 On **4 Files**, use **;** or **,** for the previous item and **.** or
 **/** for the next. **U**, then **Enter**, uploads one file. **D**, then
 **Shift+Enter**, removes one file even if unsent. **Shift+D** previews
-[verified cleanup](../../docs/storage.md#cleanup-in-12) on 1.2. **Enter**
+[verified cleanup](../../docs/storage.md#cleanup-in-12) on 1.2.1. **Enter**
 removes the batch. **Backspace** cancels the prompt. On 1.1 the same
 shortcut opens Delete All. **E** flushes and unmounts. Always eject
 before removing the card.

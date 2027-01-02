@@ -7,10 +7,13 @@
 // an exact offset, sync and close, then verify the tail through a fresh handle.
 // No retry on ambiguous outcomes. A short file stays available for recovery.
 namespace verifiedCsv {
-enum class Error : uint8_t { None, Invalid, Open, Offset, Write, Sync, Close, Readback, Size };
+constexpr size_t maxAppend = 1280; // header plus up to three maximum-size legacy rows
+enum class Error : uint8_t { None, Invalid, Open, Offset, Write, Sync, Close, Readback, Size, Queue, Space };
 
 inline const char *hint(Error e) {
     switch (e) {
+    case Error::Queue: return "CSV writer unavailable";
+    case Error::Space: return "CSV space check failed";
     case Error::Invalid: return "CSV row incomplete";
     case Error::Open: return "CSV open failed";
     case Error::Offset: return "CSV length changed";
@@ -25,7 +28,7 @@ inline const char *hint(Error e) {
 
 template <typename IO>
 Error append(IO &io, const char *path, size_t &expected, const char *data, size_t length) {
-    if (!path || !*path || !data || length < 2 || length > 1024 ||
+    if (!path || !*path || !data || length < 2 || length > maxAppend ||
         expected > INT32_MAX - length || memchr(data, 0, length) ||
         data[length - 2] != '\r' || data[length - 1] != '\n') return Error::Invalid;
     // No file may be created by a later append or truncated by a new header.

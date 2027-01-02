@@ -52,7 +52,14 @@ bool nodeWriterOffer(const NodeWrite &job) {
     completed.push_back(job);
     return true;
 }
-bool advLogNode(const cl_observation &) { assert(false); return false; }
+static bool localPending;
+bool localWritesPending() { return localPending; }
+bool localRowsReady(unsigned) { return !localPending; }
+void countLocalWrite(const NodeWrite &job) {
+    assert(localPending && job.local && job.local->sealed);
+    localPending = false;
+}
+bool advLogNode(const cl_observation &, uint8_t) { assert(false); return false; }
 void prepareNodeWrite(NodeWrite &job, const cl_observation &, bool capture) {
     assert(tripFixture && capture && job.node == 5);
     job.drive = 14;
@@ -140,6 +147,18 @@ static AdvNodeDetail row(uint8_t id) {
 
 // Exercise display accounting independently of C5 maintenance and radio.
 static void auxiliaryCounts() {
+    advNodesBeginTrip(12);
+    verifiedCsv::Batch block{};
+    block.sealed = localPending = true;
+    NodeWrite local{};
+    local.local = &block;
+    local.peer = verifiedCsv::noPeer; // Never index the peer table for a local write.
+    completed.push_back(local);
+    assert(advNodeWritesPending());
+    advNodesService(false);
+    assert(!advNodeWritesPending() && !row(5).saved && !row(1).tripSaved);
+    advNodesLegacySaved(0);
+    assert(row(base[0]).tripSaved == 1);
     advNodesBeginTrip(12);
     NodeWrite w{};
     w.peer = 3; // N5 follows the three sparse base peers in this fixture.

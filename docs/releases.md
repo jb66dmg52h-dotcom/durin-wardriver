@@ -1,25 +1,25 @@
-# Install Durin 1.2
+# Install Durin 1.2.1
 
 **Already paired? Update only the M5Stack Cardputer ADV.** The ADV includes
 the XIAO ESP32-C5 application. Leave working 0.4.2 nodes and the optional
 standalone ESP32-C6 in place.
 
-Open [v1.2 on the n30nex fork](https://github.com/n30nex/durin-wardriver/releases/tag/v1.2). Back up the card and settings,
-confirm the 8 MiB board and check the [SHA-256 list](https://github.com/n30nex/durin-wardriver/releases/download/v1.2/SHA256SUMS.txt).
+Open [v1.2.1 on the n30nex fork](https://github.com/n30nex/durin-wardriver/releases/tag/v1.2.1). Back up the card and settings,
+confirm the 8 MiB board and check the [SHA-256 list](https://github.com/n30nex/durin-wardriver/releases/download/v1.2.1/SHA256SUMS.txt).
 On Windows use `Get-FileHash .\durin-cardputer-adv.html`. On macOS or Linux
 use `shasum -a 256 durin-cardputer-adv.html`. Substitute the name of the
 download you chose. Check against the same release.
 
 | Download | When to use it |
 | --- | --- |
-| [Offline ADV installer](https://github.com/n30nex/durin-wardriver/releases/download/v1.2/durin-cardputer-adv.html) | Open the downloaded HTML in desktop Chrome or Edge. Choose the ADV port and check the board before confirming. [Installer guide](installer.md) |
-| [ADV ZIP](https://github.com/n30nex/durin-wardriver/releases/download/v1.2/durin-cardputer-adv.zip) | Install over USB with esptool. See below. |
-| [XIAO ESP32-C5 ZIP](https://github.com/n30nex/durin-wardriver/releases/download/v1.2/durin-xiao-esp32c5.zip) | First setup or USB recovery. Resets OTA slot selection. |
-| [Quick start](https://github.com/n30nex/durin-wardriver/releases/download/v1.2/QUICK-START.txt) | Save these controls and recovery steps for offline use. |
-| [Simulated display](https://github.com/n30nex/durin-wardriver/releases/download/v1.2/durin-display.html) | Explore six screens with sample data. Requires no board. |
+| [Offline ADV installer](https://github.com/n30nex/durin-wardriver/releases/download/v1.2.1/durin-cardputer-adv.html) | Open the downloaded HTML in desktop Chrome or Edge. Choose the ADV port and check the board before confirming. [Installer guide](installer.md) |
+| [ADV ZIP](https://github.com/n30nex/durin-wardriver/releases/download/v1.2.1/durin-cardputer-adv.zip) | Install over USB with esptool. See below. |
+| [XIAO ESP32-C5 ZIP](https://github.com/n30nex/durin-wardriver/releases/download/v1.2.1/durin-xiao-esp32c5.zip) | First setup or USB recovery. Resets OTA slot selection. |
+| [Quick start](https://github.com/n30nex/durin-wardriver/releases/download/v1.2.1/QUICK-START.txt) | Save these controls and recovery steps for offline use. |
+| [Simulated display](https://github.com/n30nex/durin-wardriver/releases/download/v1.2.1/durin-display.html) | Explore six screens with sample data. Requires no board. |
 
 The [upstream review](https://github.com/jb66dmg52h-dotcom/durin-wardriver/pull/5)
-is separate. Physical 1.2 validation and live WDG confirmation remain open.
+is separate. Physical 1.2.1 validation and live WDG confirmation remain open.
 For an older installation, see [1.1 downloads](https://github.com/n30nex/durin-wardriver/releases/tag/v1.1)
 and the [1.1 guide](adv-110.md). **Shift+D** can delete all logs on 1.1.
 
@@ -46,7 +46,7 @@ mismatch. These checksums help detect damaged downloads.
 ## First start
 
 With a spare SD card installed, the ADV should start stopped. Press **T**
-to check storage. The [1.2 quick guide](adv-120.md) covers **R** to
+to check storage. The [1.2.1 quick guide](adv-120.md) covers **R** to
 record, **S** to stop, **8 Trip Stats** for totals and **5 WDG** for
 file results. Keep your card and receipts. For a held upload, see the
 [history guide](adv-051.md).

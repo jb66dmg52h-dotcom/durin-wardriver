@@ -35,8 +35,7 @@
 #include "drive_alerts.h"
 #include "trip_archive.h"
 #include "trip_session.h"
-#include "verified_csv.h"
-#include "csv_file.h"
+#include "csv_batch.h"
 #include "usb_report.h"
 #include "axon_detector.h"
 #include "config.h"
@@ -104,6 +103,8 @@ bool speakerReady = false;
 
 bool localLogActive = false;
 verifiedCsv::Error localLogError = verifiedCsv::Error::None;
+verifiedCsv::Batch localBatch;
+const char *firstWriteIssue = nullptr;
 String logPath;
 String captureRowBuffer;
 
@@ -111,6 +112,8 @@ enum CaptureMode : uint8_t { CAPTURE_AP, CAPTURE_BT };
 
 CaptureMode captureMode = CAPTURE_AP;
 CaptureMode activeLogCaptureMode = CAPTURE_AP;
+CaptureMode requestedCaptureMode = CAPTURE_AP;
+bool captureChangePending = false;
 uint32_t seenCaptureHashes[CAPTURE_SIGNATURE_SLOTS] = {};
 uint8_t durableSignatures[(CAPTURE_SIGNATURE_SLOTS + 7) / 8] = {};
 uint32_t observationCount = 0;
@@ -284,6 +287,15 @@ struct TripTrack {
 } trip;
 
 triplog::Session<triplog::Archive> trips;
+
+void failTripWrite(const char *reason) {
+    if (!trips.live() && !trips.finishing()) return;
+    if (!firstWriteIssue) {
+        firstWriteIssue = reason;
+        Serial.printf("ADV_WRITE first=%s\n", reason);
+    }
+    trips.writeFailed();
+}
 
 uint64_t tripTimeMs() { return uint64_t(esp_timer_get_time()) / 1000; }
 
@@ -601,7 +613,6 @@ void serviceBleResults();
 void serviceBleWatchdog();
 void serviceAxonDetector();
 void printBleStatus();
-bool writeBleObservation(BLEAdvertisedDevice &device, const String &mac);
 void loadUiSettings();
 void clearSettingsCache();
 void recoverSettings();
@@ -635,6 +646,7 @@ uint32_t fnv1aSignature(const uint8_t *value, size_t length, uint32_t seed) {
 }
 
 bool signatureKnown(const uint32_t *table, size_t slots, uint32_t hash) {
+    if (localBatch.contains(hash)) return true;
     size_t index = hash & (slots - 1);
     for (size_t probe = 0; probe < slots; ++probe) {
         uint32_t current = table[index];
@@ -1247,7 +1259,7 @@ void nextScreen() {
     setScreen(static_cast<UiScreen>((activeScreen + 1) % UI_PAGE_COUNT));
 }
 void closeTripMeshLog() {
-    if (!meshRadioCloseLog()) trips.writeFailed();
+    if (!meshRadioCloseLog()) failTripWrite("Mesh log close failed");
 }
 
 void ejectStorage() {
@@ -1950,7 +1962,9 @@ void drawHome(const AdvNodesStatus &nodes) {
                            status.recording && !status.gps ? "GPS waiting   Shift+L unlock" :
                            "Keys locked   Shift+L unlock";
         advText(5, 121, hint, COLOR_ORANGE);
-    } else if (warn && tripWarning == driveAlerts::Warning::Battery)
+    } else if (status.recording && report.values.writeError && firstWriteIssue)
+        advText(5, 121, String("S stop   ") + firstWriteIssue, COLOR_ORANGE);
+    else if (warn && tripWarning == driveAlerts::Warning::Battery)
         advText(5, 121, "Low battery   Connect power   S stop", COLOR_ORANGE);
     else if (warn && tripWarning == driveAlerts::Warning::Nodes)
         advText(5, 121, "Node offline   2 nodes   S stop", COLOR_ORANGE);
@@ -2023,10 +2037,10 @@ void drawTripStats() {
     advText(5, 91, String(elapsed) + "  " + String(s.meters / 1000.0, 2) + " km", COLOR_WHITE);
     advText(184, 91, s.rows ? String("GPS ") + triplog::gpsPercent(s) + "%" : String("GPS --"), COLOR_CYAN);
     const bool browse = !live && !finishing && report.count > 1;
-    const bool csvFault = report.slot == 1 && s.writeError && report.state != State::Unsaved &&
-                          localLogError != verifiedCsv::Error::None;
-    advText(5, 105, csvFault ? String(verifiedCsv::hint(localLogError)) + "   Check files" :
-                              String(result.detail), driveTone(result.tone));
+    const bool showIssue = firstWriteIssue && report.slot == 1 && s.writeError &&
+                           (live || report.state == State::Complete);
+    advText(5, 105, showIssue ? String(firstWriteIssue) + "  Check files" :
+                               String(result.detail), driveTone(result.tone));
     advText(5, 120, live ? "S stop   ENTER home" :
             finishing ? "Wait before powering off" :
             browse ? "; older  . newer  4 files  ENTER home" :
@@ -2400,33 +2414,88 @@ void refreshUi(bool force) {
     if (elapsed > hardwareStats.maxPresentUs) hardwareStats.maxPresentUs = elapsed;
 }
 
-bool appendLocalCsv(const char *data, size_t size) {
-    if (localLogError != verifiedCsv::Error::None) return false;
-    char path[48];
-    int n = snprintf(path, sizeof(path), "/sd%s", logPath.c_str());
-    if (!sdReady || n <= 3 || n >= int(sizeof(path))) {
-        localLogError = verifiedCsv::Error::Open;
-    } else {
-        sdWriteBusy = true;
-        uint32_t started = micros();
-        verifiedCsv::FileIO io;
-        localLogError = verifiedCsv::append(io, path, expectedLogBytes, data, size);
-        uint32_t elapsed = micros() - started;
-        ++hardwareStats.flushes;
-        if (elapsed > hardwareStats.maxFlushUs) hardwareStats.maxFlushUs = elapsed;
-        sdWriteBusy = false;
+bool localWritesPending() { return localBatch.pending(); }
+
+bool localRowsReady(unsigned count) {
+    if (!localBatch.room(count)) return false;
+    // Check rollover before consuming a result. A legacy packet must
+    // also fit in one block and one file.
+    if (localLogActive && currentLogObservationCount + localBatch.count + count > LOG_ROLLOVER_COUNT) {
+        if (localBatch.pending()) return false;
+        finalizeActiveLogFile();
     }
-    if (localLogError == verifiedCsv::Error::None) return true;
-    // Freeze this file on ambiguous I/O. Reopening and appending again could
-    // duplicate a write or continue after a torn line. Keep the original name.
+    return true;
+}
+
+bool localFailure(verifiedCsv::Error error) {
+    // Never retry a torn or uncertain append. Keep the numbered file.
+    if (localLogError == verifiedCsv::Error::None) localLogError = error;
     sdWriteError = true;
-    trips.writeFailed();
+    failTripWrite(verifiedCsv::hint(localLogError));
     cachedLogStatsValid = false;
     invalidateStorageList();
     Serial.printf("CSV_VERIFY error=%u confirmed_rows=%lu confirmed_bytes=%u\n",
                   unsigned(localLogError), (unsigned long)currentLogObservationCount,
                   unsigned(expectedLogBytes));
     return false;
+}
+
+bool queueLocalCsv(const char *data, size_t length, verifiedCsv::Row row) {
+    if (!localBatch.pending()) {
+        static constexpr char header[] =
+            "WigleWifi-1.6,appRelease=ADVWardriver,model=M5Stack Cardputer "
+            "ADV,release=0.1,device=ADVWardriver,display=ST7789,board=ESP32-S3,"
+            "brand=M5Stack,star=Sol,body=3,subBody=0\r\n"
+            "MAC,SSID,AuthMode,FirstSeen,Channel,Frequency,RSSI,CurrentLatitude,"
+            "CurrentLongitude,AltitudeMeters,AccuracyMeters,RCOIs,MfgrId,Type\r\n";
+        static_assert(sizeof(header) - 1 <= verifiedCsv::Batch::maxRow, "CSV header too large");
+        char path[sizeof(localBatch.path)];
+        int n = snprintf(path, sizeof(path), "/sd%s", logPath.c_str());
+        if (!sdReady || n <= 3 || n >= int(sizeof(path)) ||
+            !localBatch.start(path, expectedLogBytes, header, sizeof(header) - 1))
+            return localFailure(verifiedCsv::Error::Open);
+    }
+    return localBatch.push(data, length, row) || localFailure(verifiedCsv::Error::Invalid);
+}
+
+void serviceLocalWrites() {
+    if (!localBatch.pending() || localBatch.sealed) return;
+    NodeWrite job{};
+    job.drive = nodeDrive;
+    job.local = &localBatch;
+    localBatch.sealed = sdWriteBusy = true;
+    if (!nodeWriterOffer(job)) {
+        localBatch.clear();
+        sdWriteBusy = false;
+        localFailure(verifiedCsv::Error::Queue);
+    }
+}
+
+// Called on the main loop, including while Stop is draining a slow card.
+void countLocalWrite(const NodeWrite &job) {
+    if (job.local != &localBatch || !localBatch.sealed) return;
+    sdWriteBusy = false;
+    ++hardwareStats.flushes;
+    if (job.elapsedUs > hardwareStats.maxFlushUs) hardwareStats.maxFlushUs = job.elapsedUs;
+    auto confirmed = [](const verifiedCsv::Row &row) {
+        ++observationCount;
+        const bool first = ++currentLogObservationCount == 1;
+        const bool legacy = row.peer != verifiedCsv::noPeer;
+        trips.confirmedLocal(row.bluetooth ? triplog::Row::Bluetooth :
+                             legacy ? triplog::Row::Node : triplog::Row::Wifi, row.gps, first);
+        if (row.bluetooth) ++totalBtCount;
+        else ++totalApCount;
+        if (legacy) advNodesLegacySaved(row.peer);
+        if (commitSignature(seenCaptureHashes, CAPTURE_SIGNATURE_SLOTS, row.signature))
+            ++dedupeSignatureCount;
+        cachedLogStatsValid = false;
+    };
+    if (job.drive != nodeDrive || !localBatch.finish(job.localError, expectedLogBytes, confirmed)) {
+        localBatch.clear();
+        localFailure(verifiedCsv::Error::Offset);
+    } else if (job.localError != verifiedCsv::Error::None) {
+        localFailure(job.localError);
+    }
 }
 
 bool openLogFile() {
@@ -2445,15 +2514,9 @@ bool openLogFile() {
             activeLogFileOrdinal = (i + 1) % 1000;
             activeLogCaptureMode = captureMode;
             currentLogObservationCount = 0;
-            resetCaptureDedupe();
-            static constexpr char header[] =
-                "WigleWifi-1.6,appRelease=ADVWardriver,model=M5Stack Cardputer "
-                "ADV,release=0.1,device=ADVWardriver,display=ST7789,board=ESP32-S3,"
-                "brand=M5Stack,star=Sol,body=3,subBody=0\r\n"
-                "MAC,SSID,AuthMode,FirstSeen,Channel,Frequency,RSSI,CurrentLatitude,"
-                "CurrentLongitude,AltitudeMeters,AccuracyMeters,RCOIs,MfgrId,Type\r\n";
+            // The worker creates the header with the first rows in one exclusive write.
             expectedLogBytes = 0;
-            localLogActive = appendLocalCsv(header, sizeof(header) - 1);
+            localLogActive = true;
             cachedLogStatsValid = false;
             invalidateStorageList();
             return localLogActive;
@@ -2475,13 +2538,9 @@ bool ensureLogFile() {
     }
     SdCapacity capacity;
     if (!readSdCapacity(capacity) || drive::space(capacity.total, capacity.used) != drive::Check::Ready) {
-        sdWriteError = true;
-        return false;
+        return localFailure(verifiedCsv::Error::Space);
     }
-
-    bool ok = openLogFile();
-    sdWriteError = !ok;
-    return ok;
+    return openLogFile() || localFailure(verifiedCsv::Error::Open);
 }
 
 bool verifyStorageReadWrite() {
@@ -3099,6 +3158,12 @@ void restoreCaptureRadio() {
 }
 
 void setCaptureMode(CaptureMode mode) {
+    captureChangePending = false;
+    if (mode != captureMode && wardriveStarted && localWritesPending()) {
+        requestedCaptureMode = mode;
+        captureChangePending = true;
+        return;
+    }
     if (wardriveStarted && mode == CAPTURE_AP && !nodeAutoState.suppressed) {
         auto nodes = advNodesStatus();
         if (nodes.configured && (!nodes.writerReady || !nodes.inboxReady)) {
@@ -3361,6 +3426,8 @@ drive::Check checkDrive(bool preview) {
         [mounted]() { return !mounted || verifyStorageReadWrite(); },
         []() { return recoverNodeWrites("/sd/wardrive"); },
         []() { return advNodesCheckStorage(); });
+    // Local-only trips also need the SD worker.
+    if (result == drive::Check::Ready && !nodeWriterStart()) result = drive::Check::Writer;
     if (!busy) {
         if (result != drive::Check::Draining)
             sdWriteError = result != drive::Check::Ready && result != drive::Check::Writer;
@@ -3407,6 +3474,8 @@ void startWardrive() {
     trip.startedMs = millis();
     dashboardMotion = {};
     tripAlerts.reset();
+    firstWriteIssue = nullptr;
+    localBatch.clear();
     localLogError = verifiedCsv::Error::None;
     tripWarning = driveAlerts::Warning::None;
     trips.begin(SD, tripSample());
@@ -3425,6 +3494,7 @@ void serviceTrip() {
     if (advNodeWritesPending()) advNodesDrainWrites();
     bool busy = sdWriteBusy || advNodeWritesPending();
     const bool finalCheck = trips.finishing() && !busy;
+    if (finalCheck && localLogActive) finalizeActiveLogFile();
     trips.service(SD, tripSample(), busy);
     if (finalCheck) {
         if (showDriveCheck && lastCheck == drive::Check::Draining) showDriveCheck = false;
@@ -3432,9 +3502,11 @@ void serviceTrip() {
     }
 }
 
-// Called after closing the log on every path which stops recording, including
+// Stop admitting rows and drain any in-flight block on every stop path, including
 // uploads and USB operations. Don't change the caller's screen here.
 void finishTrip() {
+    captureChangePending = false;
+    serviceLocalWrites();
     if (trips.live()) trips.stop(tripSample());
     trip = TripTrack{};
     serviceTrip();
@@ -3451,7 +3523,7 @@ void stopWardrive(bool manual) {
     wardriveStarted = false;
     wardriveManualPaused = manual;
     stopCaptureScan();
-    if (localLogActive) {
+    if (localLogActive && !advNodeWritesPending()) {
         finalizeActiveLogFile();
     }
     closeTripMeshLog();
@@ -3547,7 +3619,7 @@ void serviceMeshRadio() {
     String stamp;
     appendTimestampUtc(stamp);
     if (!meshRadioLog(packet, stamp.c_str(), fix.valid, fix.lat, fix.lon)) {
-        trips.writeFailed();
+        failTripWrite("Mesh log write failed");
         Serial.println("MeshCore advert received but SD log write failed");
     }
 }
@@ -3670,29 +3742,17 @@ void formatWifiRow(const char *ssid, size_t ssidLength, const uint8_t *bssid,
 }
 
 bool writeObservation(const char *ssid, size_t ssidLength, const uint8_t *bssid,
-                      wifi_auth_mode_t authMode, int32_t channel, int32_t rssi) {
+                      wifi_auth_mode_t authMode, int32_t channel, int32_t rssi,
+                      uint8_t peer = verifiedCsv::noPeer) {
     AdvFix fix = nodeFix ? *nodeFix : currentFix();
     if (!fix.valid) {
         return false;
     }
-    if (localLogActive && currentLogObservationCount >= LOG_ROLLOVER_COUNT) {
-        Serial.printf("Log rollover mode=%s rows=%lu\n", captureModeName(activeLogCaptureMode),
-                      static_cast<unsigned long>(currentLogObservationCount));
-        finalizeActiveLogFile();
-    }
-    if (!ensureLogFile()) {
-        trips.writeFailed();
-        return false;
-    }
+    if (!ensureLogFile()) return false;
 
     String &row = captureRowBuffer;
     formatWifiRow(ssid, ssidLength, bssid, authMode, channel, rssi, fix, row, "WIFI");
-    if (!appendLocalCsv(row.c_str(), row.length())) return false;
-    ++observationCount;
-    if (++currentLogObservationCount == 1) trips.file();
-    trips.row(nodeFix ? triplog::Row::Node : triplog::Row::Wifi, fix.valid);
-    cachedLogStatsValid = false;
-    return true;
+    return queueLocalCsv(row.c_str(), row.length(), {apSignature(bssid), peer, false, fix.valid});
 }
 
 static size_t signatureSlot(uint32_t hash) {
@@ -3728,7 +3788,8 @@ void prepareNodeWrite(NodeWrite &j, const cl_observation &o, bool capture) {
     String row;
     formatWifiRow(o.ssid, o.ssid_len, o.bssid, (wifi_auth_mode_t)o.auth, o.channel, o.rssi, best,
                   row, "WIFI");
-    if (row.length() >= sizeof(j.row)) {
+    if (row.length() < 2 || row.length() >= sizeof(j.row) || !row.endsWith("\r\n")) {
+        j.fault = NodeFault::Format;
         j.result = CL_SD_ERROR;
         return;
     }
@@ -3737,7 +3798,7 @@ void prepareNodeWrite(NodeWrite &j, const cl_observation &o, bool capture) {
 }
 void countNodeWrite(const NodeWrite &j) {
     if (j.drive != nodeDrive) return;
-    if (j.result == CL_SD_ERROR) trips.writeFailed();
+    if (j.result == CL_SD_ERROR) failTripWrite(nodeFaultHint(j.fault));
     if (j.result != CL_SAVED) return;
     uint32_t hash = apSignature(j.bssid);
     size_t slot = signatureSlot(hash);
@@ -3752,7 +3813,7 @@ void countNodeWrite(const NodeWrite &j) {
     trips.clusterRow();
     cachedLogStatsValid = false;
 }
-bool advLogNode(const cl_observation &o) {
+bool advLogNode(const cl_observation &o, uint8_t peer) {
     if (!wardriveStarted || captureMode != CAPTURE_AP)
         return false;
     AdvFix best{};
@@ -3764,29 +3825,17 @@ bool advLogNode(const cl_observation &o) {
     if (signatureKnown(seenCaptureHashes, CAPTURE_SIGNATURE_SLOTS, signature))
         return false;
     nodeFix = &best;
-    bool saved = writeObservation(o.ssid, o.ssid_len, o.bssid,
-                                  static_cast<wifi_auth_mode_t>(o.auth), o.channel, o.rssi);
+    bool staged = writeObservation(o.ssid, o.ssid_len, o.bssid,
+                                   static_cast<wifi_auth_mode_t>(o.auth), o.channel, o.rssi, peer);
     nodeFix = nullptr;
-    if (saved) {
-        commitSignature(seenCaptureHashes, CAPTURE_SIGNATURE_SLOTS, signature);
-        totalApCount++;
-    }
-    return saved;
+    return staged;
 }
 
-bool writeBleObservation(BLEAdvertisedDevice &device, const String &mac) {
+bool writeBleObservation(BLEAdvertisedDevice &device, const String &mac, uint32_t signature) {
     if (REQUIRE_GPS_FIX_TO_LOG && !gpsHasFreshFix()) {
         return false;
     }
-    if (localLogActive && currentLogObservationCount >= LOG_ROLLOVER_COUNT) {
-        Serial.printf("Log rollover mode=%s rows=%lu\n", captureModeName(activeLogCaptureMode),
-                      static_cast<unsigned long>(currentLogObservationCount));
-        finalizeActiveLogFile();
-    }
-    if (!ensureLogFile()) {
-        trips.writeFailed();
-        return false;
-    }
+    if (!ensureLogFile()) return false;
 
     String &row = captureRowBuffer;
     row.remove(0);
@@ -3822,12 +3871,7 @@ bool writeBleObservation(BLEAdvertisedDevice &device, const String &mac) {
     }
     row += ",,,BLE\r\n";
 
-    if (!appendLocalCsv(row.c_str(), row.length())) return false;
-    ++observationCount;
-    if (++currentLogObservationCount == 1) trips.file();
-    trips.row(triplog::Row::Bluetooth, hasFix);
-    cachedLogStatsValid = false;
-    return true;
+    return queueLocalCsv(row.c_str(), row.length(), {signature, verifiedCsv::noPeer, true, hasFix});
 }
 
 void handleScanResults(int networkCount) {
@@ -3868,6 +3912,7 @@ void serviceWifiResults() {
     uint32_t sliceStartedUs = micros();
     uint8_t processedThisLoop = 0;
     while (wifiPendingResultIndex < wifiPendingNetworkCount) {
+        if (!localRowsReady(1)) break; // Leave the next result in place while SD is busy.
         int resultIndex = wifiPendingResultIndex++;
         wifi_ap_record_t *record =
             static_cast<wifi_ap_record_t *>(WiFi.getScanInfoByIndex(resultIndex));
@@ -3879,10 +3924,7 @@ void serviceWifiResults() {
                                         strnlen(reinterpret_cast<const char *>(record->ssid),
                                                 sizeof(record->ssid)),
                                         record->bssid, record->authmode, record->primary,
-                                        record->rssi) &&
-                       commitSignature(seenCaptureHashes, CAPTURE_SIGNATURE_SLOTS, signature)) {
-                ++dedupeSignatureCount;
-                ++totalApCount;
+                                        record->rssi)) {
                 ++wifiPendingNewCount;
             }
         }
@@ -3906,7 +3948,7 @@ void serviceWifiResults() {
     bool progressLogDue = now - lastWifiProgressLogMs >= 750;
     if ((wifiPendingNewCount > 0 && progressLogDue) || scanCount % 25 == 0) {
         lastWifiProgressLogMs = now;
-        Serial.printf("WiFi scan=%d channel=%u new=%lu total=%lu file_ap=%lu duplicates=%lu\n",
+        Serial.printf("WiFi scan=%d channel=%u staged=%lu total=%lu file_ap=%lu duplicates=%lu\n",
                       latestNetworkCount, wifiPendingChannel,
                       static_cast<unsigned long>(wifiPendingNewCount),
                       static_cast<unsigned long>(totalApCount),
@@ -3962,6 +4004,7 @@ void serviceBleResults() {
     uint8_t processedThisLoop = 0;
     while (blePendingResults && blePendingResultIndex < latestBleDeviceCount &&
            blePendingResults->getCount() > 0) {
+        if (!localRowsReady(1)) break;
         // Removing the first entry keeps each lookup constant-time instead of
         // repeatedly walking the result map from its beginning for every index.
         BLEAdvertisedDevice device = blePendingResults->getDevice(0);
@@ -3978,22 +4021,14 @@ void serviceBleResults() {
                 recordAxon(device, address, evidence);
                 if (signatureKnown(seenCaptureHashes, CAPTURE_SIGNATURE_SLOTS, signature)) {
                     ++duplicateBtCount;
-                } else if (writeBleObservation(device, address) &&
-                           commitSignature(seenCaptureHashes, CAPTURE_SIGNATURE_SLOTS, signature)) {
-                    ++dedupeSignatureCount;
-                    ++totalBtCount;
+                } else if (writeBleObservation(device, address, signature)) {
                     ++blePendingNewCount;
                 }
             }
         } else if (signatureKnown(seenCaptureHashes, CAPTURE_SIGNATURE_SLOTS, signature)) {
             ++duplicateBtCount;
-        } else {
-            if (writeBleObservation(device, address) &&
-                commitSignature(seenCaptureHashes, CAPTURE_SIGNATURE_SLOTS, signature)) {
-                ++dedupeSignatureCount;
-                ++totalBtCount;
-                ++blePendingNewCount;
-            }
+        } else if (writeBleObservation(device, address, signature)) {
+            ++blePendingNewCount;
         }
         feedGps();
 
@@ -4012,7 +4047,7 @@ void serviceBleResults() {
     lastBleResultProcessingMs = millis() - bleResultProcessingStartedMs;
     maxBleResultProcessingMs = max(maxBleResultProcessingMs, lastBleResultProcessingMs);
     if (blePendingNewCount > 0 || bleScanCount % 5 == 0 || axonScanCycle) {
-        Serial.printf("BLE scan=%d profile=%s new=%lu total=%lu file_bt=%lu duplicates=%lu "
+        Serial.printf("BLE scan=%d profile=%s staged=%lu total=%lu file_bt=%lu duplicates=%lu "
                       "process_ms=%lu max_process_ms=%lu\n",
                       latestBleDeviceCount, axonScanCycle ? "cluster-axon" : "capture",
                       static_cast<unsigned long>(blePendingNewCount),
@@ -4599,7 +4634,7 @@ String uniqueCaptureCountLogPath(CaptureMode mode, uint32_t rowCount, const Stri
 }
 
 void finalizeActiveLogFile() {
-    if (!localLogActive) {
+    if (!localLogActive || localWritesPending()) {
         return;
     }
 
@@ -4610,13 +4645,10 @@ void finalizeActiveLogFile() {
     currentLogObservationCount = 0;
     resetCaptureDedupe();
 
-    // Verify the final total independently of the per-row tail checks.
+    // Verify the final total independently of the block readbacks.
     if (localLogError != verifiedCsv::Error::None || !sdReady ||
         !triplog::closedLogMatches(SD, previousPath.c_str(), expectedLogBytes)) {
-        if (localLogError == verifiedCsv::Error::None) localLogError = verifiedCsv::Error::Size;
-        sdWriteError = true;
-        trips.writeFailed();
-        invalidateStorageList();
+        if (localLogError == verifiedCsv::Error::None) localFailure(verifiedCsv::Error::Size);
         return;
     }
 
@@ -7016,6 +7048,10 @@ void loop() {
     // Drain the stopped trip before admitting more work. Otherwise idle
     // node traffic can refill the writer queue and starve the final save.
     serviceTrip();
+    if (captureChangePending && wardriveStarted) {
+        advNodesDrainWrites();
+        if (!localWritesPending()) setCaptureMode(requestedCaptureMode);
+    }
     if (!trips.finishing())
         advNodesService(wardriveStarted && captureMode == CAPTURE_AP && !uploadMode && sdReady);
     finishNodeMaintenance();
@@ -7070,6 +7106,7 @@ void loop() {
             startBleScan();
         }
     }
+    serviceLocalWrites();
     updateDiscoLed();
     refreshUi();
     if (millis() - lastSerialHelpMs > 60000) {

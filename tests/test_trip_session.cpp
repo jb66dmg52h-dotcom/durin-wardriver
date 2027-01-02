@@ -278,6 +278,49 @@ void confirmedFilesOnly() {
     assert(r.values.rows == 2 && r.values.files == 1 && !r.values.writeError);
 }
 
+void slowCardAndInterruptedTrip() {
+    Card card;
+    Trips trip;
+    trip.mount(card);
+    trip.begin(card, {});
+    for (unsigned i = 0; i < 12; ++i) trip.confirmedLocal(Row::Wifi, true, i == 0);
+    for (unsigned i = 0; i < 64; ++i) trip.clusterRow();
+    trip.writeFailed();
+    auto r = trip.report({});
+    assert(r.values.ap == 76 && r.values.nodes == 64 && r.values.files == 2);
+    for (unsigned i = 0; i < 27; ++i) trip.clusterRow();
+    trip.service(card, {90000, 0, 91, 0}, false);
+    Trips reboot;
+    reboot.mount(card);
+    r = reboot.report({});
+    assert(r.state == State::Interrupted && r.values.writeError && !r.values.complete);
+    assert(r.values.seconds == 90 && r.values.ap == 103 && r.values.nodes == 91);
+    assert(r.values.gpsRows == 103 && r.values.files == 2);
+    // A normal Stop must finish even when the last verified local block
+    // arrives after the key press. No traffic can change a completed trip.
+    trip.stop({91000, 0, 91, 0});
+    for (int i = 0; i < 100; ++i) trip.service(card, {}, true);
+    assert(trip.finishing() && card.writes == 2);
+    trip.confirmedLocal(Row::Bluetooth, true, true);
+    trip.confirmedLocal(Row::Bluetooth, false, false);
+    trip.service(card, {}, false);
+    trip.confirmedLocal(Row::Wifi, true, true);
+    trip.mount(card);
+    r = trip.report({});
+    assert(r.state == State::Complete && r.values.writeError);
+    assert(r.values.rows == 105 && r.values.bt == 2 && r.values.gpsRows == 104);
+    assert(r.values.files == 3 && r.values.seconds == 91);
+    trip.begin(card, {});
+    assert(!trip.report({}).values.rows && !trip.report({}).values.writeError);
+    trip.stop({1000, 0, 0, 0});
+    trip.confirmedLocal(Row::Wifi, true, true);
+    trip.confirmedLocal(Row::Node, true, false);
+    trip.service(card, {}, false);
+    trip.mount(card);
+    r = trip.report({});
+    assert(r.values.ap == 2 && r.values.files == 1 && r.values.nodes == 1 && !r.values.writeError);
+}
+
 void freshAfterStop() {
     // Previous trips, a nonzero counter baseline and late node completions
     // must never become the next recording's live totals.
@@ -342,6 +385,7 @@ int main() {
     saveLabels();
     meshOnlySave();
     confirmedFilesOnly();
+    slowCardAndInterruptedTrip();
     freshAfterStop();
     reportBounds();
     puts("Trip sessions PASS: rollover, late writes, recovery, navigation, storage faults, USB fields");

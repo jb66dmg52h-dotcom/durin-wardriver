@@ -434,7 +434,13 @@ bool advNodesSet(bool enabled) {
     return true;
 }
 static NodeWrite activeWrites[MAX_NODE_PEERS];
+void advNodesLegacySaved(uint8_t peer) {
+    if (peer >= MAX_NODE_PEERS) return;
+    ++status.saved;
+    ++tripCounts[peer].saved;
+}
 bool advNodeWritesPending() {
+    if (localWritesPending()) return true;
     for(const auto &w:activeWrites) if(w.seq) return true;
     return false;
 }
@@ -448,6 +454,10 @@ static void deliveryAck(unsigned i,uint32_t seq,uint64_t session,NodeResult outc
 void advNodesDrainWrites() {
     NodeWrite done;
     while(nodeWriterPoll(done)) {
+        if (done.local) {
+            countLocalWrite(done);
+            continue;
+        }
         unsigned i=done.peer;
         activeWrites[i]={};
         ++delivery[i][done.result];
@@ -608,6 +618,8 @@ void advNodesService(bool capture) {
             unsigned count = cl_obs_decode(m.payload, m.length, items);
             // Legacy counters remain visible, but are never mistaken for scan records.
             if (!count && m.length != 16) { status.rejected++; continue; }
+            // Leave the legacy sequence untouched until the whole packet fits.
+            if (capture && count && !localRowsReady(count)) continue;
             unsigned result = cl_peer_batch(&p, &m);
             if (!result) { status.rejected++; continue; }
             p.last_us = now;
@@ -617,10 +629,7 @@ void advNodesService(bool capture) {
                 nodeStats[i].observations += count;
                 for (unsigned j = 0; j < count; j++) {
                     if (capture) ++tripCounts[i].reports;
-                    if (capture && advLogNode(items[j])) {
-                        ++status.saved;
-                        ++tripCounts[i].saved;
-                    } else status.skipped++;
+                    if (!capture || !advLogNode(items[j], i)) ++status.skipped;
                 }
             } else {
                 status.duplicates++;

@@ -1,10 +1,10 @@
 # Cardputer ADV browser installer
 
-The [1.2 installer](https://github.com/n30nex/durin-wardriver/releases/download/v1.2/durin-cardputer-adv.html) is a single offline HTML file for the **M5Stack Cardputer ADV with 8 MiB flash**. It contains the ADV firmware. Paired C5 nodes stay on their current firmware. Use the separate C5 recovery package only if you specifically need to restore a node.
+The [1.2.1 installer](https://github.com/n30nex/durin-wardriver/releases/download/v1.2.1/durin-cardputer-adv.html) is a single offline HTML file for the **M5Stack Cardputer ADV with 8 MiB flash**. It contains the ADV firmware. Paired C5 nodes stay on their current firmware. Use the separate C5 recovery package only if you specifically need to restore a node.
 
 ## Install on the ADV
 
-1. Save `durin-cardputer-adv.html` from [Durin 1.2](https://github.com/n30nex/durin-wardriver/releases/tag/v1.2). Compare the downloaded file with its entry in `SHA256SUMS.txt` on that release. The ZIP checksum shown inside the page identifies the source firmware package. Use a trusted release.
+1. Save `durin-cardputer-adv.html` from [Durin 1.2.1](https://github.com/n30nex/durin-wardriver/releases/tag/v1.2.1). Compare the downloaded file with its entry in `SHA256SUMS.txt` on that release. The ZIP checksum shown inside the page identifies the source firmware package. Use a trusted release.
 2. Back up settings and files. Stop recording and wait for outstanding writes. Disconnect the C5 nodes from USB, connect the ADV with a data cable and close other serial tools.
 3. Open `durin-cardputer-adv.html` in desktop Chrome or Edge. The firmware and USB software are already included. No local server, package installation, account or internet connection is needed for the installer.
 4. Click **Choose USB port** and select the ADV. This may restart the board. The check reads the chip, flash size, security settings and partition table. Choose **Disconnect** to stop before writing.
