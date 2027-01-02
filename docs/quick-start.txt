@@ -1,0 +1,66 @@
+DURIN 1.2.1    /    QUICK START
+M5Stack Cardputer ADV 1.2.1    |    XIAO ESP32-C5 0.4.2
+
+UPDATE THE ADV
+
+Back up the SD card and settings first. Use the 8 MiB Cardputer ADV
+installer or ADV ZIP. Check the download against SHA256SUMS.txt.
+Leave working C5 nodes and the optional C6 in place. The C5 ZIP is
+for first setup or recovery. It resets the selected OTA slot.
+
+Open durin-cardputer-adv.html in desktop Chrome or Edge. Connect only
+the ADV via USB. Choose its port, check the physical board and confirm
+the install. Wait for Firmware verified. Reset the board if needed.
+For manual installation, use README.txt inside the ADV ZIP. Never
+force a chip mismatch or erase the whole flash.
+
+START AND STOP
+
+Use the controls while parked. The first key wakes a sleeping screen.
+
+  1       Home. Check the card, nodes, GPS and battery. Review a
+          previous warning with 8. A restart review leaves the ADV stopped.
+  T       Check the card. STORAGE READY leaves recording stopped.
+  R       Start a fresh trip. Look for RECORDING and totals from zero.
+          A failed start leaves the previous totals available.
+  Shift+L Lock Home. Release the keys and repeat to unlock before stopping.
+  S       Stop. Trip Stats opens. Wait for FINISHING to clear.
+  8       Trip history. Browse with ; and . and press Enter for Home.
+          After a clean save, Home shows zeroes for the next trip.
+
+NODE AP is part of AP ROWS. CSV ROWS equals AP plus BT. Mesh and
+duplicates are separate. GPS ROWS is the share of rows with a position.
+FILES counts CSVs that have a confirmed row, including the cluster file.
+On 2 Nodes, select a peer and press Enter to check saved rows.
+AUX means the optional N5 role. LOST means the link went quiet.
+
+CHECK YOUR SAVE
+
+SAVED             The summary was verified. No storage error reported.
+PARTIALLY SAVED   Some records were counted. Keep and inspect the files.
+SAVE FAILED       A write failed and no successful rows were counted.
+INTERRUPTED       Recovered checkpoint. Totals may be incomplete.
+CHECK HISTORY     Preserve the card and check the trip archive.
+
+Counts can jump as small groups of rows finish saving. For WRITE ALERT,
+photograph the bottom line. Press S once and keep the ADV powered while
+FINISHING is visible. Check 8 before rebooting. Note the first error
+and totals. Open 4 Files and press E. Wait for SAFE TO REMOVE SD,
+then back up the entire card. Keep numbered WD_ files and CL files.
+INTERRUPTED shows the last checkpoint. Check the CSVs for later rows.
+
+5 WDG shows results. U or Enter sends pending files. Use 4 Files and H
+for history. Keep queued or uncertain files with their receipts.
+For RCR Drive, use Drives > Import CSV. Select all AP, CL and BT files
+of one trip together. Do not send the same trip through both devices.
+
+6 Settings controls display brightness, night mode and trip beeps.
+Shift+D in Files on 1.2.1 previews verified uploads for cleanup. Press
+Backspace to cancel. On 1.1 this shortcut can delete every log.
+
+Installation, pairing and the hardware checklist
+@BASE@/docs/releases.md
+@BASE@/docs/build-and-provision.md
+@BASE@/docs/hardware-performance.md
+
+Physical board and live WDG verification are pending.

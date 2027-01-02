@@ -1,26 +1,27 @@
-# Installing a Durin release
+# Install Durin 1.2.1
 
-Open [GitHub Releases](https://github.com/jb66dmg52h-dotcom/durin-wardriver/releases)
-and expand **Assets** on the release you want. Choose the ZIP for your board.
-The automatic source archives contain code. The two downloads below contain
-compiled firmware for 8 MiB boards.
+**Already paired? Update only the M5Stack Cardputer ADV.** The ADV includes
+the XIAO ESP32-C5 application. Leave working 0.4.2 nodes and the optional
+standalone ESP32-C6 in place.
 
-| Board | Download | Use |
-| --- | --- | --- |
-| M5Stack Cardputer ADV (ESP32-S3) | `durin-cardputer-adv.zip` | Install the ADV and its matching C5 payload. |
-| Seeed Studio XIAO ESP32-C5 | `durin-xiao-esp32c5.zip` | Set up each C5 over USB before assembly, or recover it. |
+Open [v1.2.1 on the n30nex fork](https://github.com/n30nex/durin-wardriver/releases/tag/v1.2.1). Back up the card and settings,
+confirm the 8 MiB board and check the [SHA-256 list](https://github.com/n30nex/durin-wardriver/releases/download/v1.2.1/SHA256SUMS.txt).
+On Windows use `Get-FileHash .\durin-cardputer-adv.html`. On macOS or Linux
+use `shasum -a 256 durin-cardputer-adv.html`. Substitute the name of the
+download you chose. Check against the same release.
 
-Already have paired C5s with the [OTA bootstrap](node-ota.md)? Install the
-new ADV, open **Nodes** and press **U**. The ADV sends its embedded update.
-Keep all boards powered until **VERIFIED**. A full progress bar only confirms
-that the ADV sent the bytes. Retry with **U** to skip confirmed builds.
-Reinstalling the C5 USB package resets the active slot to the factory image.
-The downloads contain no pairing keys. See the [provisioning guide](build-and-provision.md)
-for initial setup.
+| Download | When to use it |
+| --- | --- |
+| [Offline ADV installer](https://github.com/n30nex/durin-wardriver/releases/download/v1.2.1/durin-cardputer-adv.html) | Open the downloaded HTML in desktop Chrome or Edge. Choose the ADV port and check the board before confirming. [Installer guide](installer.md) |
+| [ADV ZIP](https://github.com/n30nex/durin-wardriver/releases/download/v1.2.1/durin-cardputer-adv.zip) | Install over USB with esptool. See below. |
+| [XIAO ESP32-C5 ZIP](https://github.com/n30nex/durin-wardriver/releases/download/v1.2.1/durin-xiao-esp32c5.zip) | First setup or USB recovery. Resets OTA slot selection. |
+| [Quick start](https://github.com/n30nex/durin-wardriver/releases/download/v1.2.1/QUICK-START.txt) | Save these controls and recovery steps for offline use. |
+| [Simulated display](https://github.com/n30nex/durin-wardriver/releases/download/v1.2.1/durin-display.html) | Explore six screens with sample data. Requires no board. |
 
-**Upgrading to ADV 0.49** requires only the ADV package for an existing
-0.4.1 cluster. Leave the C5s and pairing alone. Use the
-[pre-drive and receipt guide](adv-049.md) before the next trip.
+The [upstream review](https://github.com/jb66dmg52h-dotcom/durin-wardriver/pull/5)
+is separate. Physical 1.2.1 validation and live WDG confirmation remain open.
+For an older installation, see [1.1 downloads](https://github.com/n30nex/durin-wardriver/releases/tag/v1.1)
+and the [1.1 guide](adv-110.md). **Shift+D** can delete all logs on 1.1.
 
 ## Install over USB
 
@@ -42,25 +43,52 @@ at `0x9000` through `0xefff`. A full erase, a padded factory image or an
 incompatible existing layout can destroy pairing data. Never force a chip
 mismatch. These checksums help detect damaged downloads.
 
+## First start
+
+With a spare SD card installed, the ADV should start stopped. Press **T**
+to check storage. The [1.2.1 quick guide](adv-120.md) covers **R** to
+record, **S** to stop, **8 Trip Stats** for totals and **5 WDG** for
+file results. Keep your card and receipts. For a held upload, see the
+[history guide](adv-051.md).
+
+For a new cluster, follow [initial provisioning](build-and-provision.md).
+Existing paired C5s with the [OTA bootstrap](node-ota.md) can stay
+installed. If you need to check a node, open **2 Nodes** while stopped
+and press **I**. See [node controls](adv-050.md) before updating.
+
 ## Hardware handoff
 
-Open a successful **Firmware** run for the exact commit. Under **Artifacts**
-download `durin-hardware-handoff-1` (the last number is the run attempt).
-Sign in to GitHub if required. Push, pull request and manual runs retain this
-artifact for seven days. Save a local copy before it expires. A handoff is a
-pre-release. Only use it after the cluster, native and host jobs are green.
+For a bench check, open a successful **Firmware** run for the exact
+commit. Under **Artifacts**, download `durin-hardware-handoff-1` (the last
+number is the run attempt). Sign in to GitHub if required. Push, pull
+request and manual runs retain this bench artifact for seven days.
+Check that the cluster, native and host jobs passed.
 
-Extract the outer ZIP and read **START-HERE.txt**. The ADV folder is ready
-for the installation procedure above. The C5 factory package stays zipped in
-**recovery-only**. For an assembled cluster, use the ADV's built-in updater
-when a C5 update is needed. Return only the completed **REPORT.txt**.
-Before editing it, verify the extracted files against **SHA256SUMS.txt**
-from the root of the handoff, for example with `sha256sum -c SHA256SUMS.txt`.
+Extract the ZIP. Verify **SHA256SUMS.txt** in the handoff folder before
+editing any files, for example with `sha256sum -c SHA256SUMS.txt`.
+Read **START-HERE.txt** and leave the C5 recovery package zipped.
+Record the basic checks in **REPORT.txt**. No live WDG submission,
+USB diagnostic session or C5 update is needed.
+
+If support requests more detail, see the [USB report guide](adv-054.md),
+[offline viewer](adv-053.md) and [bench tests](hardware-performance.md).
+Return only the requested report. Leave out private logs and credentials.
+
+### Installer builds
+
+Non-release runs also retain `durin-adv-installer-1` for seven days.
+Verify the extracted HTML against the checksum in that artifact. For
+a published release, use the installer and checksum list on the release
+itself. See [the installer guide](installer.md).
+
+### Prepare a handoff locally
 
 For a local handoff run `python tools/prepare_handoff.py` after the three
 packaging checks below. It reads the clean, verified ZIPs from
 `artifacts/release/` and writes `artifacts/handoff/`. It checks the commit
-and payload pairing and refuses unexpected files in its output directory.
+and both firmware versions. It refuses stale files and preserves edited
+reports. Rename an old handoff folder before staging a different build.
+Run `python tests/test_handoff.py` for the synthetic packaging tests.
 
 ## Publishing for maintainers
 
@@ -70,8 +98,9 @@ and payload pairing and refuses unexpected files in its output directory.
 2. Publish a GitHub Release or pre-release for that tag. The workflow builds
    the event commit, verifies the embedded C5, then tests both ZIPs offline
    with esptool. Packaging precedes the temporary node change used by CI.
-3. Wait for **Firmware → publish** to complete. It adds the two ZIPs and
-   `SHA256SUMS.txt` to that release after all three checks pass. The GitHub
+3. Wait for **Firmware → publish** to complete. After all three checks pass,
+   it adds both ZIPs, the offline installer, the display walkthrough, the
+   quick start and `SHA256SUMS.txt` to the triggering release. The GitHub
    source archives may appear several minutes earlier.
 
 Only the publish job requests `contents: write` through the built-in token.
@@ -96,5 +125,7 @@ python tools/package_firmware.py
 python tests/test_release.py
 ```
 
-The files are written to `artifacts/release/`. These commands neither access
-a board nor upload files.
+The two verified USB packages are written to `artifacts/release/`.
+Follow the [installer build steps](installer.md#build-and-check-the-installer),
+then run `python tools/stage_downloads.py` to prepare the complete set
+under `artifacts/downloads/`. These checks run without a board or uploads.

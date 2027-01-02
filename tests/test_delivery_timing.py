@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Deterministic slow-SD model for the five-entry master writer queue.
+"""Deterministic slow-SD model for the five peer slots of the master writer.
 
 The model mirrors activeWrites: a retry for a key already accepted by the
 writer gets QUEUED and renews its lease, but never allocates another job.
 """
 from collections import deque
 
-QUEUE_DEPTH = 5
+QUEUE_DEPTH = 5  # Five peer slots. The local block has its own sixth slot.
 SERVICE_MS = 3000       # deliberately slow SD write
 LEASE_MS = 10_000
 KEYS = tuple(range(QUEUE_DEPTH))
@@ -77,4 +77,4 @@ assert full_nacks == len(EXTRA_KEYS)
 assert len(saved) == QUEUE_DEPTH + len(EXTRA_KEYS), saved
 assert max_queue <= QUEUE_DEPTH
 assert renewals >= 1
-print("Delivery timing: 3s/job slow-SD model held queue at 5, renewed leases, and bounded full-queue retries")
+print("Delivery timing: 3s/job slow-SD model held peer slots at 5, renewed leases, and bounded full-queue retries")

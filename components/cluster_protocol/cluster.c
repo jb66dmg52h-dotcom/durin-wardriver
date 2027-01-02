@@ -134,6 +134,49 @@ bool cl_hello_health(const cl_msg *m, cl_node_health *out) {
     out->retries = cl_get32(m->payload + 24);
     return true;
 }
+/* Accept ordinary version labels without control characters or markup. */
+static size_t version_length(const uint8_t *s) {
+    for (size_t i = 0; i < 32; ++i) {
+        uint8_t c = s[i];
+        if (!c) return i;
+        if (!(('0' <= c && c <= '9') || ('A' <= c && c <= 'Z') || ('a' <= c && c <= 'z') ||
+              c == '.' || c == '+' || c == '-' || c == '_'))
+            return 0;
+    }
+    return 0;
+}
+bool cl_write_boot_info(cl_msg *report, const cl_boot_info *info) {
+    if (!report || !info || report->type != CL_OTA_STATUS || report->length != CL_BOOT_REPORT_BYTES ||
+        report->payload[0] > CL_BOOT_VALID || info->min_heap > info->free_heap)
+        return false;
+    size_t n = version_length((const uint8_t *)info->version);
+    if (!n) return false;
+    uint8_t *p = report->payload + CL_BOOT_REPORT_BYTES;
+    memset(p, 0, 32);
+    memcpy(p, info->version, n);
+    cl_put32(p + 32, info->uptime_s);
+    cl_put32(p + 36, info->free_heap);
+    cl_put32(p + 40, info->min_heap);
+    p[44] = info->reset_reason;
+    report->length = CL_BOOT_INFO_BYTES;
+    return true;
+}
+bool cl_read_boot_info(const cl_msg *report, cl_boot_info *out) {
+    if (!report || !out || report->type != CL_OTA_STATUS || report->length != CL_BOOT_INFO_BYTES ||
+        report->payload[0] > CL_BOOT_VALID)
+        return false;
+    const uint8_t *p = report->payload + CL_BOOT_REPORT_BYTES;
+    size_t n = version_length(p);
+    if (!n) return false;
+    for (size_t i = n + 1; i < 32; ++i)
+        if (p[i]) return false;
+    cl_boot_info info = {.uptime_s = cl_get32(p + 32), .free_heap = cl_get32(p + 36),
+                         .min_heap = cl_get32(p + 40), .reset_reason = p[44]};
+    if (info.min_heap > info.free_heap) return false;
+    memcpy(info.version, p, n);
+    *out = info;
+    return true;
+}
 bool cl_peer_hello(cl_peer_state *p, const cl_msg *m, uint64_t fresh_session) {
     if (!p || !valid(m) || m->type != CL_HELLO ||
         (m->length != CL_HELLO_BASE_BYTES && m->length != CL_HELLO_HEALTH_BYTES) ||
@@ -166,7 +209,11 @@ unsigned cl_peer_batch(cl_peer_state *p, const cl_msg *m) {
 }
 bool cl_sync_matches(const cl_msg *m, uint64_t node_boot, uint64_t challenge, uint64_t master_boot,
                      uint32_t last_seq) {
-    return valid(m) && m->type == CL_SYNC && m->length == 16 && challenge && m->session &&
-           cl_get64(m->payload) == node_boot && cl_get64(m->payload + 8) == challenge &&
+    /* Never let an incomplete inventory request become a normal SYNC. */
+    if (!valid(m) || m->type != CL_SYNC || m->length != 16 || !challenge || !m->session)
+        return false;
+    if ((m->ack & CL_SYNC_INFO_ONLY) && !(m->ack & CL_CAP_BOOT_INFO)) return false;
+    if ((m->ack & CL_CAP_BOOT_INFO) && !(m->ack & CL_CAP_BOOT_REPORT)) return false;
+    return cl_get64(m->payload) == node_boot && cl_get64(m->payload + 8) == challenge &&
            (m->boot != master_boot || cl_new_seq(m->seq, last_seq));
 }

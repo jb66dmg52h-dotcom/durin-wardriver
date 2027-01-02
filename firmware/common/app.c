@@ -268,6 +268,25 @@ static esp_err_t send_msg(unsigned i, cl_msg *m) {
     size_t n = cl_encode(m, cfg.peers[i].lmk, mac_tag, out);
     return n ? esp_now_send(cfg.peers[i].mac, out, n) : ESP_ERR_INVALID_ARG;
 }
+#if !APP_MASTER
+static esp_err_t send_boot_report(const cl_msg *request, bool image_valid) {
+    const esp_app_desc_t *app = esp_app_get_description();
+    cl_msg report = {.type = CL_OTA_STATUS, .session = request->session,
+                     .ack = request->seq, .length = CL_BOOT_REPORT_BYTES};
+    report.payload[0] = image_valid ? CL_BOOT_VALID : CL_BOOT_UNVERIFIED;
+    memcpy(report.payload + 1, app->app_elf_sha256, 32);
+    if (request->ack & CL_CAP_BOOT_INFO) {
+        cl_boot_info info = {.uptime_s = (uint32_t)(esp_timer_get_time() / 1000000),
+                             .reset_reason = (uint8_t)esp_reset_reason()};
+        memcpy(info.version, app->version, sizeof(info.version));
+        info.free_heap = esp_get_free_heap_size();
+        info.min_heap = esp_get_minimum_free_heap_size();
+        if (!cl_write_boot_info(&report, &info))
+            return ESP_ERR_INVALID_ARG;
+    }
+    return send_msg(0, &report);
+}
+#endif
 static void home(void) {
 #if !APP_MASTER
     ESP_ERROR_CHECK(esp_wifi_set_promiscuous(false));
@@ -583,6 +602,13 @@ void app_main(void) {
                 rejected++;
 #else
             if (cl_sync_matches(&m, boot, challenge, master_boot, sync_seq)) {
+                challenge = 0;
+                if ((m.ack & CL_CAP_BOOT_REPORT) && send_boot_report(&m, image_valid) != ESP_OK)
+                    send_errors++;
+                /* A one-shot inventory request must neither start nor refresh a session.
+                 * Keep pending writes and any in-progress OTA transfer untouched. */
+                if (m.ack & CL_SYNC_INFO_ONLY)
+                    continue;
                 if (m.session != session) {
                     if (pending_valid) pending.session = m.session;
                     resume_send_us = 0;
@@ -598,17 +624,8 @@ void app_main(void) {
                 synced = true;
                 node_led_ever_synced = true;
                 health_hello = (m.ack & CL_SYNC_CAP_HEALTH) != 0;
-                if (m.ack & CL_CAP_BOOT_REPORT) {
-                    cl_msg report = {.type = CL_OTA_STATUS, .session = session,
-                                     .ack = m.seq, .length = CL_BOOT_REPORT_BYTES};
-                    report.payload[0] = image_valid ? CL_BOOT_VALID : CL_BOOT_UNVERIFIED;
-                    memcpy(report.payload + 1, esp_app_get_description()->app_elf_sha256, 32);
-                    if (send_msg(0, &report) != ESP_OK)
-                        send_errors++;
-                }
                 active_2g_mask = (m.ack & CL_2G_NODE_MASK) ?
                     (uint8_t)(m.ack & CL_2G_NODE_MASK) : CL_2G_NODE_MASK;
-                challenge = 0;
             } else if ((m.type == CL_OTA_BEGIN || m.type == CL_OTA_DATA ||
                         m.type == CL_OTA_END) &&
                        m.boot == master_boot && m.session == session && session) {
@@ -689,7 +706,7 @@ void app_main(void) {
         if ((!synced && now >= hello_due) || (hello_window && epoch != last_hello_epoch)) {
             home();
             challenge = random64();
-            cl_msg hello = {.type = CL_HELLO, .ack = CL_CAP_BOOT_REPORT,
+            cl_msg hello = {.type = CL_HELLO, .ack = CL_CAP_BOOT_REPORT | CL_CAP_BOOT_INFO,
                             .length = health_hello ? CL_HELLO_HEALTH_BYTES : CL_HELLO_BASE_BYTES};
             uint32_t health_beacons, health_drops;
             portENTER_CRITICAL(&counter_lock);

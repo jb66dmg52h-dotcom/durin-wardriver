@@ -1,64 +1,77 @@
-DURIN   /   HARDWARE HANDOFF
+DURIN   /   START HERE
 Cardputer ADV @ADV@   |   XIAO ESP32-C5 @C5@
 Commit @COMMIT@
 Build @BUILD@
 
-This is a pre-release for a bench check. No compilation is required.
-Start with the ADV. The correct C5 app is already inside its firmware.
-Use a spare SD card and keep your known-good firmware and settings.
+This kit is for bench checks. Back up the device and use a spare card.
+For the public downloads and installation guide, see @BASE@/docs/releases.md.
 
-1   INSTALL ONLY THE CARDPUTER ADV
+1   INSTALL THE ADV
 
-    Extract the whole handoff. Inside durin-cardputer-adv, read README.txt
-    and confirm the board, port, 8 MiB flash and installed layout. Use its
-    esptool command from that folder. The plan uses separate images and
-    skips Durin's pairing area. Never use a full erase or force a mismatch.
-    If the layout is unknown, stop before writing.
+    Extract the handoff. Follow durin-cardputer-adv/README.txt. Confirm
+    the board, port and 8 MiB layout before writing. Back up settings.
+    Stop if the layout is unknown. Never force a mismatch or erase all.
+    Leave paired C5s in place. The recovery-only ZIP resets C5 slots.
 
-    Confirm @ADV@ on the startup screen. The ADV should boot stopped.
-    Leave assembled C5s connected normally. The recovery-only ZIP resets
-    C5 slot selection. Do not use it for routine cluster updates.
+2   CHECK A TRIP
 
-2   CHECK THE ADV WITH A SPARE CARD
+    With power off, fit a spare SD card with at least 16 MiB free.
+    Confirm @ADV@ starts stopped. Check SD, nodes, GPS and battery.
+    If the last trip needs review, press 8 first. Press 1 for Home.
+    Press T and look for STORAGE READY. Recording stays stopped.
+    On a controlled setup, press R and look for RECORDING.
+    AP ROWS includes the node count. Look for the moving line and
+    check that the totals stay readable. GPS FIX is the current fix.
+    GPS ROWS shows the share of this trip's CSV rows with a position.
+    If you see WRITE ALERT, stop and check the card.
 
-    With power off, fit a known-good card with more than 16 MiB free.
-    Boot and press T on the stopped dashboard. Look for READY. Check the
-    reported free space, node storage, GPS and battery. This test stays
-    stopped. A GPS warning indoors and zero online peers at rest are OK.
+    Press S to stop. Trip Stats opens automatically. Keep power on
+    until FINISHING clears. Expect SAVED on a clean stop. Press 8
+    to return later. For PARTIALLY SAVED, SAVE FAILED, CHECK HISTORY
+    or INTERRUPTED, keep the card and note the exact message. Copy
+    the totals before restarting if the summary is unconfirmed.
 
-    Optional USB terminal at 115200. Send !CHECK then !HW, each followed
-    by a newline. Copy only the ADV_CHECK and ADV_HW lines into REPORT.txt.
-    A configured cluster should have writer=1 and inbox=1.
+    Optional sound is under 6 Settings, TRIP BEEP. Default is OFF.
 
-    Power down before removing the card. Start without the card. Press T
-    and then R. Expect NO SD CARD and no recording. Power down, put the
-    card back, boot and retry T. With your spare card and a controlled
-    test setup, press R and then S. Confirm that the ADV returns to rest.
-    A near-full spare card should refuse to start when below 16 MiB free.
-    Skip that case if you do not already have a suitable spare.
+3   REVIEW WDG
 
-3   CHECK THE CLUSTER
+    Open 5 WDG to review file results and any row counts WDG returned.
+    WDG decides points. Skip U and Enter here to avoid starting an upload.
+    If you see Queued at WDG, Review needed or Files on hold, keep
+    the log and receipt together. Open 4 Files, select the log and
+    press H for offline history. If you use RCR Drive, import all CSV
+    parts of the same trip together. Avoid duplicate submissions.
 
-    Already using Durin OTA on C5 @C5@? ADV @ADV@ does not require a new
-    C5 flash. If you intend to test OTA, use one accessible, paired
-    bench setup first. Nodes > U targets ALL paired base nodes, 1 to 4.
-    The optional fifth peer is excluded. A different build can have the
-    same version string. Use stable power and a known recovery path.
-    Never disconnect power during an update.
+4   CHECK THE 1.2 CONTROLS
 
-    Keep power connected past 100% until VERIFIED. Record each outcome.
-    Retry with the identical ADV binary. Matching validated nodes should
-    be skipped. If a node stays unconfirmed, leave the original files
-    intact and report its node number and displayed error. Do not erase
-    or re-provision to clear a warning.
+    Compare CSV ROWS with the actual local and cluster data rows.
+    Exclude the two header lines in each CSV. Keep any partial file.
+    In Nodes, read SAVED and open N5 details if paired. Record its
+    last contact, reports, saved rows and last result. AUX is its role.
+    Compare the C6 cluster screen while the ADV says RECORDING.
+    Stop, check Trip Stats and press R. Expect zeroes for the new trip
+    and the previous summary on 8 after stopping again.
+    On Home, Shift+L locks. Confirm S, G0 and Opt have no effect.
+    Release Shift, then Shift+L unlocks. Test Day, Dim and Night in
+    Settings. On Nodes, I checks versions without installing firmware.
+    On a spare card, Shift+D under Files previews eligible logs.
+    Press Backspace to cancel. Test destructive actions with dummy files
+    only. See the bench guide for reset and interrupted-write checks.
 
-4   SEND BACK THE RESULTS
+That completes the basic check. Use REPORT.txt for feedback. Leave out
+raw logs, names, addresses, coordinates, credentials and WDG job IDs.
 
-    Complete REPORT.txt. Record skipped tests honestly. No live WDG
-    submission is needed. Do not share raw logs, SSIDs, addresses, keys,
-    coordinates, SD contents or credentials. Use the field guide for
-    receipt recovery and the OTA guide for any unexpected update result.
+Quick guide   @BASE@/docs/adv-120.md
+WDG history   @BASE@/docs/adv-051.md
 
-    Field guide  @BASE@/docs/adv-049.md
-    OTA guide    @BASE@/docs/node-ota.md
-    Measurements @BASE@/docs/hardware-performance.md
+OPTIONAL SUPPORT
+
+    For a requested USB report, stop and wait for writes to finish.
+    At 115200 baud send !REPORT and a newline. Copy the whole block
+    from ADV_REPORT through ADV_END. Keep ADV_TRIP, ADV_HW, ADV_NODES
+    and all ADV_NODE rows together.
+    CLUSTER-HEALTH.html can read REPORT.txt offline.
+
+    USB guide   @BASE@/docs/adv-054.md
+    Bench tests @BASE@/docs/hardware-performance.md
+    Nodes       @BASE@/docs/node-ota.md

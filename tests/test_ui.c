@@ -75,9 +75,9 @@ int main(void) {
     assert(ui_grid_move_2x5(1, '/') == 0);
     assert(ui_grid_move_2x5(0, ';') == 8);
     assert(ui_grid_move_2x5(8, '.') == 0);
-    assert(ui_delete_all_requested('d', true, true));
-    assert(!ui_delete_all_requested('d', false, true));
-    assert(!ui_delete_all_requested('d', true, false));
+    assert(ui_cleanup_requested('d', true, true));
+    assert(!ui_cleanup_requested('d', false, true));
+    assert(!ui_cleanup_requested('d', true, false));
     assert(!ui_capture_start_allowed(true));
     assert(ui_capture_start_allowed(false));
     assert(ui_axon_idle_allowed(true, false, false, false));
@@ -88,12 +88,18 @@ int main(void) {
     assert(ui_upload_all_action(4, 'u'));
     assert(ui_upload_all_action(4, '\r'));
     assert(!ui_upload_all_action(3, '\r'));
-    assert(ui_node_update_key('u', true, false) == UI_NODE_UPDATE_ASK);
-    assert(ui_node_update_key('u', true, true) == UI_NODE_UPDATE_CANCEL);
-    assert(ui_node_update_key('\b', true, true) == UI_NODE_UPDATE_CANCEL);
-    assert(ui_node_update_key('\r', true, true) == UI_NODE_UPDATE_START);
-    assert(ui_node_update_key('\r', true, false) == UI_NODE_KEY_PASS);
-    assert(ui_node_update_key('u', false, false) == UI_NODE_UPDATE_START);
+    assert(ui_node_update_key('u', false) == UI_NODE_ASK_ONE);
+    assert(ui_node_update_key('a', false) == UI_NODE_ASK_ALL);
+    assert(ui_node_update_key('i', false) == UI_NODE_INVENTORY);
+    assert(ui_node_update_key('\r', false) == UI_NODE_KEY_PASS);
+    for (int key = 0; key < 128; ++key) {
+        assert(ui_node_update_key((char)key, false) != UI_NODE_UPDATE_START);
+        assert(ui_node_update_key((char)key, true) ==
+               (key == '\r' ? UI_NODE_UPDATE_START : UI_NODE_UPDATE_CANCEL));
+    }
+    assert(ui_node_confirm_live(29999, 0) && !ui_node_confirm_live(30000, 0));
+    assert(ui_node_confirm_live(3, UINT32_MAX - 10));
+    assert(!ui_node_confirm_live(29989, UINT32_MAX - 10));
     assert(!ui_missing_upload_config(true, true));
     assert(!strcmp(ui_missing_upload_config(false, true), "SET WI-FI NAME"));
     assert(!strcmp(ui_missing_upload_config(true, false), "WDG API KEY MISSING"));

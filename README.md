@@ -1,33 +1,76 @@
 # Durin Wardriver
 
-Public source for the Durin standalone-first passive wardriver: Cardputer ADV
-master, ESP32-C5 nodes, GNSS, SD logging, Wi-Fi/BLE capture, ESP-NOW clustering,
-and receive-only MeshCore support.
+**Cardputer ADV 1.2.1 · XIAO ESP32-C5 0.4.2**
 
-## ADV 0.49
+[Download the offline ADV installer](https://github.com/n30nex/durin-wardriver/releases/download/v1.2.1/durin-cardputer-adv.html) · [Other downloads](https://github.com/n30nex/durin-wardriver/releases/tag/v1.2.1) · [Quick guide](docs/adv-120.md)
 
-While stopped, press **T** on the dashboard to check storage before a
-drive. Every start repeats the test. Use **!CHECK** over USB for the
-same check. New WDG receipts identify the exact file contents. Leave
-older markers on the SD card for review. See the [0.49 field guide](docs/adv-049.md)
-for the result labels, upgrade behavior and recovery steps.
+**Already paired? Update only the ADV.** Back up the SD card and settings.
+[Verify the download](https://github.com/n30nex/durin-wardriver/releases/download/v1.2.1/SHA256SUMS.txt)
+and open the HTML file in desktop Chrome or Edge with a USB data cable.
+Check the physical board before confirming. The installer is for an
+8 MiB M5Stack Cardputer ADV with a matching or blank partition table.
 
-For a hardware check before release, use a successful **Firmware** run's
-[hardware handoff](docs/releases.md#hardware-handoff). The download includes
-an installation guide, the compiled ADV with embedded C5, a separate recovery
-ZIP and a report form.
+- [ADV ZIP](https://github.com/n30nex/durin-wardriver/releases/download/v1.2.1/durin-cardputer-adv.zip) for manual USB installation with esptool
+- [XIAO ESP32-C5 ZIP](https://github.com/n30nex/durin-wardriver/releases/download/v1.2.1/durin-xiao-esp32c5.zip) for first setup or recovery only. It resets OTA slot selection.
+- [Install and back up](docs/releases.md) · [Offline instructions](https://github.com/n30nex/durin-wardriver/releases/download/v1.2.1/QUICK-START.txt) · [First-time pairing](docs/build-and-provision.md)
 
-## Flash without compiling
+This release belongs to the n30nex fork. [PR #5](https://github.com/jb66dmg52h-dotcom/durin-wardriver/pull/5)
+tracks upstream review. Physical 1.2.1 checks and live WDG confirmation remain open.
 
-For a paired cluster that already uses OTA, take **durin-cardputer-adv.zip**
-from [GitHub Releases](https://github.com/jb66dmg52h-dotcom/durin-wardriver/releases).
-Install the ADV. To update the C5s, use **Nodes → U**. Keep boards powered until the
-ADV confirms each running C5 build. See the [OTA guide](docs/node-ota.md).
+## What's new in 1.2.1
 
-Use **durin-xiao-esp32c5.zip** for a new node or deliberate USB recovery.
-See the [release guide](docs/releases.md) and the README in the ZIP.
-For display, keypad, memory and storage measurements, see
-[hardware performance and bench checks](docs/hardware-performance.md).
+**Update the ADV only.** The keyboard and display can run while the SD worker
+saves and verifies a small group of local rows. Totals update together.
+**S** waits for pending writes before closing the trip. If **WRITE ALERT**
+appears, note the bottom line, press **S**, wait for **FINISHING** to clear
+and [check both CSVs](docs/storage.md#csv-save-checks-in-12) before restarting.
+
+**FILES**
+includes the cluster CSV. **R** starts a fresh trip at zero. **8** retains
+previous trips. Open **2 Nodes** for saved rows per peer and
+[N5 details](docs/node-ota.md#what-aux-and-lost-mean).
+
+**Shift+L** locks Home. **6 Settings** has Day, Dim and Night modes.
+After an interruption, **RESTART REVIEW** explains what to check.
+**Check your version before cleanup.** In **4 Files**, **Shift+D** previews
+verified uploads on 1.2. On 1.1 that shortcut can delete all logs.
+
+## Everyday controls
+
+![Simulated ADV recording, saved totals, fresh trip and N5 details](docs/durin-1.2-display.png)
+
+[Download the interactive display preview](https://github.com/n30nex/durin-wardriver/releases/download/v1.2.1/durin-display.html)
+and open it in a browser. It uses sample totals and works offline.
+
+The ADV starts stopped. Check the card, nodes, GPS and battery on the
+opening screen. If it flags the last trip, press **8** before starting another.
+
+| Key | Action |
+| --- | --- |
+| **1** Home | See AP, node, BT, Mesh, duplicate, CSV and file totals plus GPS coverage. **T** checks storage while stopped. |
+| **R** / **S** | Start a new trip or stop and see the final totals. Wait for **FINISHING** to clear. |
+| **Shift+L** | Lock or unlock Home. Unlock before stopping. |
+| **2** Nodes | See confirmed rows. Select a node and press **Enter** for details. |
+| **6** Settings | Change **DISPLAY** or enable **TRIP BEEP** for optional warnings. |
+| **5** WDG | Review upload results. **U** or **Enter** sends pending files. |
+| **4** Files | Select a log and press **H** for its local receipt. **E** ejects the card. |
+
+The activity line pulses when the CSV total rises. **8 Trip Stats** adds time, distance and the exact GPS row count.
+AP totals include node rows. GPS coverage is the share of CSV rows
+with a position. The WDG screen separates file results from row counts
+the service returned. Only WDG can confirm your score.
+
+**SAVED** requires a verified summary and no reported storage errors.
+For **PARTIALLY SAVED**, **SAVE FAILED** or **INTERRUPTED**, keep the card
+and [review the totals](docs/adv-120.md#what-was-saved). Use the controls while parked.
+
+### Setup and support
+
+- [Copy one trip into RCR Drive](docs/storage.md#copy-one-trip-into-rcr-drive) (ADV 1.1 through 1.2.1)
+- [First-time pairing](docs/build-and-provision.md) and [C5 updates over the air](docs/node-ota.md)
+- [Wi-Fi and WDG setup](firmware/adv-wardriver/README.md#upload-configuration) and [held uploads](docs/adv-051.md)
+- [Trip recovery](docs/adv-052.md), [optional USB diagnostics](docs/adv-054.md) and [hardware checks](docs/hardware-performance.md)
+- [ADV manual](firmware/adv-wardriver/README.md), [keyboard](docs/keyboard-ui.md) and [roadmap](docs/roadmap.md)
 
 ## Build the Cardputer ADV and C5 nodes
 
@@ -46,11 +89,8 @@ and SHA-256 checksums. Use `-j 2` to limit compiler jobs on smaller machines.
 See the [build guide](docs/build-and-provision.md) for direct PlatformIO
 commands and the [C5 update guide](docs/node-ota.md) for the one-time USB bootstrap.
 
-## Collaboration
-
-This repository is public. Your friend can clone it, open issues, and submit
-pull requests without any account changes. Direct push access can be granted
-later from GitHub if needed; never share credentials in issues or source files.
+<details>
+<summary>Original port notes and native-IDF reference</summary>
 
 ## November 10 ZIP-based ADV port
 
@@ -72,4 +112,6 @@ The Cardputer boots in solo mode even with paired nodes, sweeps 2.4 GHz channels
 
 Run host checks with `./tests/run.sh`; build targets with `./tools/build.sh master` and `./tools/build.sh node-c5` after exporting the pinned ESP-IDF environment.
 
-The seven-page ADV keyboard dashboard provides manual start/stop, page navigation, runtime solo/cluster switching, SD flush/eject, Upload All, and a live MeshCore reception page. GPS lock marks capture ready but never starts it. The same control starts and stops AP/BLE plus MeshCore reception; Upload All sends pending WiGLE CSV and signed MeshCore MCL batches in one Wi-Fi session. See [keyboard controls and validation status](docs/keyboard-ui.md). The [GNSS page](docs/gnss.md) receives checksummed position, satellite, UTC, altitude and HDOP data from the cap, with no-fix and stale-fix handling. Downloaded prior-art source stays in references/ with original licences, separate from firmware. Evidence snapshots have SHA256 inventories. Do not distribute reference sources as original code.
+The ADV keyboard dashboard provides manual start/stop, page navigation, runtime solo/cluster switching, SD flush/eject, Upload All, and a live MeshCore reception page. GPS lock marks capture ready but never starts it. The same control starts and stops AP/BLE plus MeshCore reception; Upload All sends pending WiGLE CSV and signed MeshCore MCL batches in one Wi-Fi session. See [keyboard controls and validation status](docs/keyboard-ui.md). The [GNSS page](docs/gnss.md) receives checksummed position, satellite, UTC, altitude and HDOP data from the cap, with no-fix and stale-fix handling. Downloaded prior-art source stays in references/ with original licences, separate from firmware. Evidence snapshots have SHA256 inventories. Do not distribute reference sources as original code.
+
+</details>

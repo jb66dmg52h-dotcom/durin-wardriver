@@ -8,7 +8,7 @@
 namespace wdg {
 
 // A receipt describes file processing only. WDG decides which observations score.
-enum class Result { Pending, Sent, Duplicate, Skipped, Queued, Failed, CheckSD, Throttled, Legacy, Changed, Unchecked };
+enum class Result { Pending, Sent, Duplicate, Skipped, Queued, Failed, CheckSD, Throttled, Legacy, Changed, Unchecked, Uncertain };
 
 inline bool delivered(Result r) {
     return r == Result::Sent || r == Result::Duplicate;
@@ -22,6 +22,7 @@ inline const char *label(Result r) {
     case Result::Queued: return "QUEUED";
     case Result::Legacy: return "LEGACY";
     case Result::Changed: return "CHANGED";
+    case Result::Uncertain: return "REVIEW";
     case Result::Unchecked: return "UNCHECKED";
     case Result::Failed: return "FAILED";
     case Result::CheckSD: return "CHECK SD";
@@ -49,12 +50,18 @@ struct MeshSummary {
 struct Reported {
     int64_t imported = -1;
     int64_t captured = -1;
+    int64_t duplicates = -1;
+    int64_t rejected = -1;
 
     void add(const Reported &other) {
         if (other.imported >= 0)
             imported = (imported < 0 ? 0 : imported) + other.imported;
         if (other.captured >= 0)
             captured = (captured < 0 ? 0 : captured) + other.captured;
+        if (other.duplicates >= 0)
+            duplicates = (duplicates < 0 ? 0 : duplicates) + other.duplicates;
+        if (other.rejected >= 0)
+            rejected = (rejected < 0 ? 0 : rejected) + other.rejected;
     }
 };
 
@@ -88,7 +95,7 @@ inline Result legacyReceipt(const char *text) {
            code[3] == '\n' ? Result::Legacy : Result::CheckSD;
 }
 
-// Old markers carry no file identity. Only a verified v2 receipt may authorize
+// Old markers carry no file identity. Only a verified file-bound receipt may authorize
 // a delivery or a local skip. A historical 202 is still a pending server job.
 
 struct Candidate {
@@ -99,8 +106,7 @@ struct Candidate {
 struct QueueStats {
     uint32_t csvFiles = 0, meshFiles = 0, headerOnly = 0;
     uint32_t uploaded = 0, skipped = 0, check = 0, review = 0;
-    uint32_t cleaned = 0, cleanupFailed = 0;
-    uint32_t cleanupOverflow = 0, pending = 0, overflow = 0;
+    uint32_t pending = 0, overflow = 0;
 
     // Only unmarked files consume a queue slot. Never truncate an SD path.
     template <size_t N>
@@ -110,7 +116,7 @@ struct QueueStats {
         } else if (state == Result::Skipped) {
             ++skipped;
         } else if (state == Result::Legacy || state == Result::Changed ||
-                   state == Result::Queued || state == Result::Unchecked) {
+                   state == Result::Queued || state == Result::Uncertain || state == Result::Unchecked) {
             ++review;
         } else if (state != Result::Pending || strlen(path) >= sizeof(queue[0].path)) {
             ++check;

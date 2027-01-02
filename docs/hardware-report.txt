@@ -1,42 +1,52 @@
 DURIN   /   HARDWARE RESULTS
 ADV @ADV@    C5 @C5@    Commit @COMMIT@
 
-Date and time zone
-ADV model and board revision
-C5 models and number paired
-Power supply and connection type
-SD model, capacity and free space
-Prior ADV and C5 versions if known
+Board, SD card and number of paired nodes
+Mark each PASS / FAIL / SKIPPED.
 
-Mark each PASS / FAIL / SKIPPED. Add the displayed result or reason.
+[       ] Boot shows SD, nodes, GPS and battery while stopped
+[       ] T shows STORAGE READY and stays stopped
+[       ] R starts a trip and the AP dashboard is readable
+[       ] S opens Trip Stats and a clean stop shows SAVED
+[       ] 8 shows the same totals after a normal restart
+[       ] Optional TRIP BEEP setting survives a restart
+[       ] 5 WDG shows the current file status without starting an upload
 
-[       ] ADV boots stopped and shows @ADV@
-[       ] T checks storage and stays stopped
-[       ] Missing SD prevents a start
-[       ] Reinserted card passes T
-[       ] R starts and S stops on the controlled test setup
-[       ] Under 16 MiB free prevents a start, if tested
-[       ] Keyboard, display sleep and wake
-[       ] Node storage ready and pairing retained
-[       ] Optional OTA reaches verified status
-[       ] Optional repeat skips all already current nodes
+Optional 1.2 bench checks on a separate setup
+[       ] Local + cluster CSV data rows match the display after restart
+[       ] FILES includes each CSV with a confirmed row
+[       ] Two trips without reboot, second starts at zero, first kept on 8
+[       ] Optional N5 detail shows link, last contact and saved rows
+[       ] Shift+L locks and unlocks Home, G0 and Opt
+[       ] Dim and Night persist and wake correctly, Day restores RGB
+[       ] C5 check explains the selected node without starting an update
+[       ] Restart review stays stopped and identifies the saved checkpoint
+[       ] Settings recover, and FORGET removes disposable sign-in files
+[       ] Cleanup keeps pending files and rechecks the confirmed batch
+[       ] Offline ADV installer verifies the board and preserves pairing
 
-Optional OTA results
-Node 1
-Node 2
-Node 3
-Node 4
-Elapsed time, errors or unconfirmed nodes
+If anything went wrong
+Which step and what appeared on screen?
+Local rows / cluster rows / displayed CSV rows / displayed files
+Optional N5 model / firmware / last contact age / reports / saved rows
+C6 screen during recording / ADV last report / result after Stop
+What did you expect?
+Did a normal restart help?
+Other notes
 
-Paste only the ADV_CHECK and ADV_HW lines here
+Omit raw logs, SSIDs, addresses, coordinates, credentials and job IDs.
+
+OPTIONAL DIAGNOSTICS
+
+For !REPORT, leave the first pair blank and paste each full block
+under the second pair of headings. A side may be empty. Keep the
+headings on their own lines. Do not mix extra lines with a full block.
+
+Optional ADV_TRIP lines only, before and after restart
 Before
 After
 
-If any check failed
-Steps to reproduce
-Expected and observed behavior
-Did a normal restart recover it?
-Were files kept intact?
-Other notes
-
-Do not include raw logs, SSIDs, addresses, coordinates or secrets.
+Hardware section for full !REPORT blocks, ADV_REPORT through ADV_END
+For older reports use ADV_CHECK, ADV_HW, ADV_NODES and ADV_NODE here.
+Before
+After

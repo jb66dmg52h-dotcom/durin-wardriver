@@ -1,5 +1,20 @@
 # Project handoff for local work
 
+[Durin 1.2](https://github.com/n30nex/durin-wardriver/releases/tag/v1.2) includes the [offline installer](docs/installer.md)
+and both USB packages. Use a spare SD card and the [1.2 checklist](docs/hardware-performance.md#adv-12-bench-checks)
+to verify saves, restarts and N5 on hardware. Physical validation remains open.
+
+Start with the [ADV 1.2 quick guide](docs/adv-120.md) and
+[installation instructions](docs/releases.md). Existing C5 0.4.2 nodes
+need no update. For physical tests, use the [hardware handoff](docs/releases.md#hardware-handoff).
+Keep credentials and raw logs private.
+
+The original phase-zero notes below describe the native-IDF reference
+master. The [ADV application](firmware/adv-wardriver/README.md) has its own
+display, storage and radio behavior.
+
+## Native-IDF reference
+
 ## Goal and hardware
 
 Passive-only wardriving cluster: four Seeed XIAO ESP32-C5 nodes, user SKU 100010048, and one M5Stack Cardputer ADV ESP32-S3 master. All co-located in Canada. Cap LoRa-1262 868–923 MHz initially GNSS-only; LoRa is disabled in current firmware. Transport is encrypted unicast ESP-NOW at home channel 6, with nodes scheduling 2.4/5 GHz passive beacon capture and returning home to report.

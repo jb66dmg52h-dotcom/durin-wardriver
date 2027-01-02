@@ -61,7 +61,7 @@ bool meshRadioLog(const MeshRadioPacket &packet,
                   double receiverLatitude,
                   double receiverLongitude);
 void meshRadioFlush(bool force = false);
-void meshRadioCloseLog();
+bool meshRadioCloseLog();
 bool meshRadioSuspend();
 void meshRadioResume(bool resume);
 MeshRadioStatus meshRadioStatus();

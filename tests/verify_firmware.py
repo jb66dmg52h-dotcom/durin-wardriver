@@ -2,6 +2,10 @@
 from hashlib import sha256
 from pathlib import Path
 import struct
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+from prepare_handoff import adv_version, verify_versions
 
 FIRMWARE = Path(__file__).resolve().parents[1] / "firmware"
 ADV = FIRMWARE / "adv-wardriver/.pio/build/cardputer_adv"
@@ -80,8 +84,10 @@ def main():
             raise ValueError(f"Wrong application offset or overlapping NVS in {directory}")
     if master.count(node) != 1:
         raise ValueError("Expected one byte-for-byte copy of the C5 app in the ADV app")
+    version = adv_version()
+    node_version = verify_versions(master, node, version)
     print(f"Verified both partition tables and bootloader sizes. "
-          f"ADV {len(master):,} bytes includes C5 {len(node):,} bytes.")
+          f"ADV {version} ({len(master):,} bytes) includes C5 {node_version} ({len(node):,} bytes).")
     for directory, app in ((ADV, master), (C5, node)):
         path = (directory / "firmware.bin").relative_to(FIRMWARE.parent)
         print(f"SHA-256  {sha256(app).hexdigest()}  {path}")

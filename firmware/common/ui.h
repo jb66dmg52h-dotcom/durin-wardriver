@@ -74,7 +74,7 @@ static inline uint8_t ui_grid_move_2x5(uint8_t selected, char key) {
     return row * 2 + column;
 }
 
-static inline bool ui_delete_all_requested(char key, bool shift, bool storage_ready) {
+static inline bool ui_cleanup_requested(char key, bool shift, bool storage_ready) {
     return key == 'd' && shift && storage_ready;
 }
 
@@ -143,11 +143,21 @@ static inline bool ui_upload_all_action(uint8_t page, char key) {
     return page == 4 && (key == 'u' || key == '\r');
 }
 
-enum { UI_NODE_KEY_PASS, UI_NODE_UPDATE_ASK, UI_NODE_UPDATE_CANCEL, UI_NODE_UPDATE_START };
-static inline uint8_t ui_node_update_key(char key, bool recording, bool confirming) {
+enum {
+    UI_NODE_KEY_PASS, UI_NODE_ASK_ONE, UI_NODE_ASK_ALL, UI_NODE_INVENTORY,
+    UI_NODE_UPDATE_CANCEL, UI_NODE_UPDATE_START
+};
+static inline uint8_t ui_node_update_key(char key, bool confirming) {
     if (confirming) return key == '\r' ? UI_NODE_UPDATE_START : UI_NODE_UPDATE_CANCEL;
-    if (key != 'u') return UI_NODE_KEY_PASS;
-    return recording ? UI_NODE_UPDATE_ASK : UI_NODE_UPDATE_START;
+    if (key == 'i') return UI_NODE_INVENTORY;
+    if (key == 'u') return UI_NODE_ASK_ONE;
+    if (key == 'a') return UI_NODE_ASK_ALL;
+    return UI_NODE_KEY_PASS;
+}
+
+/* A stale prompt can never authorize a later Enter press, even across millis wrap. */
+static inline bool ui_node_confirm_live(uint32_t now, uint32_t opened) {
+    return now - opened < 30000u;
 }
 
 static inline const char *ui_missing_upload_config(bool has_ssid, bool has_key) {

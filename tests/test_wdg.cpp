@@ -227,9 +227,113 @@ static void responses() {
     assert(limited.retryAfter == 300 && !delivered(limited.result));
 }
 
+static void uploadJobs() {
+    const std::string ok = "HTTP/1.1 200 OK\r\n\r\n";
+    const std::string accepted = "HTTP/1.1 202 Accepted\r\n\r\n";
+    const std::string conflict = "HTTP/1.1 409 Conflict\r\n\r\n";
+    for (const auto &prefix : {ok, accepted}) {
+        auto r = read(prefix + R"({"ok":true,"job_id":"AbC-123_a.1","imported":7})");
+        assert(r.result == Result::Queued && !strcmp(r.job, "AbC-123_a.1"));
+        assert(r.reported.imported == 7 && !r.conflict);
+        r = read(prefix + R"({"job_id":9007199254740991})");
+        assert(r.result == Result::Queued && !strcmp(r.job, "9007199254740991"));
+        for (const char *id : {"0", "-1", "1.0", "1e2", "01", "9007199254740992",
+                               "true", "{}", "[]", R"("")", R"("a/b")", R"("a b")",
+                               R"("a\u0000b")", R"("a\uZZZZb")"}) {
+            r = read(prefix + R"({"ok":true,"job_id":)" + id + "}");
+            assert(!r.job[0] && !delivered(r.result));
+        }
+    }
+    const std::string token(64, 'z');
+    auto r = read(ok + R"({"job_id":")" + token + "\"}");
+    assert(r.result == Result::Queued && r.job == token);
+    r = read(ok + R"({"ok":true,"job_id":")" + token + "z\"}");
+    assert(!delivered(r.result) && !r.job[0]);
+
+    for (const char *bad : {"", "{", R"({"ok":true})", R"({"job_id":1,"job_id":2})",
+                            R"({"nested":{"job_id":"other"}})", R"({"job_id":3}extra)"}) {
+        r = read(accepted + bad);
+        assert(r.result == Result::Queued && !r.job[0]);
+    }
+    r = read(accepted + R"({"job_id":3})", -2);
+    assert(r.result == Result::Queued && !r.job[0]);
+    for (const char *bad : {R"({"ok":true,"ok":false})", R"({"ok":true,"OK":true})",
+                            R"({"ok":true,"o\u006b":false})", R"({"ok\u0000bad":true})",
+                            R"({"ok":true,"job_id":null,"job_id":1})",
+                            R"({"ok":true,"error":false,"error":"failed"})",
+                            R"({"ok":true,"status":"processing"})"}) {
+        r = read(ok + bad);
+        assert(!delivered(r.result) && !r.job[0]);
+    }
+    for (const char *flag : {R"("partial":true)", R"("status":"partial")", R"("rejected":1)",
+                             R"("rejected":1e-900)", R"("rejected":"5")", R"("failed":true)",
+                             R"("errorS":["failed"])", R"("queued":true)", R"("Pending":true)",
+                             R"("ReJected":1)", R"("COMPLETE":false)", R"("status":"pending")",
+                             R"("result":{"partial":true})", R"("response":{"rejected":5})"}) {
+        assert(!delivered(read(ok + R"({"ok":true,)" + flag + "}").result));
+        assert(!delivered(read(conflict + R"({"code":"duplicate_upload",)" + flag + "}").result));
+    }
+    assert(!delivered(read(conflict + R"({"code":"duplicate_upload","error":"invalid"})").result));
+    assert(!delivered(read(conflict + R"({"duplicate_upload":true,"job_id":"later"})").result));
+    assert(!delivered(read(conflict + R"({"duplicate_upload":true,"ok":true,"success":false})").result));
+    assert(read(conflict + R"({"ok":false,"code":"duplicate_upload"})").result == Result::Duplicate);
+    assert(read(conflict + R"({"code":"duplicate_upload","duplicates":3})").reported.duplicates == 3);
+    r = read(ok + R"({"ok":true,"rejected":4})");
+    assert(!delivered(r.result) && r.reported.rejected == 4 && r.conflict);
+    assert(read(ok + R"({"ok":true,"partial":true})").conflict);
+    assert(read(ok + R"({"ok":false})").conflict);
+    assert(!read(ok + R"({"ok":true,"job_id":42})").conflict);
+    r = read(ok + R"({"ok":true,"JOB_ID":"other"})");
+    assert(!delivered(r.result) && !r.job[0]);
+    r = read(ok + R"({"ok":true,"duplicates":17,"rejected":0})");
+    assert(r.result == Result::Sent && r.reported.duplicates == 17 && r.reported.rejected == 0);
+}
+
+static void historyResponses() {
+    const std::string ok = "HTTP/1.1 200 OK\r\n";
+    const std::string chunks = ok + "Transfer-Encoding: chunked\r\n\r\n";
+    const std::string json = R"({"ok":true})";
+    std::unique_ptr<char[]> body;
+    auto fetch = [&](const std::string &wire, int eof = -1) {
+        body.reset(new char[1]); // No earlier result can survive an error.
+        size_t i = 0;
+        auto r = readReply([&]() -> int {
+            return i < wire.size() ? static_cast<unsigned char>(wire[i++]) : eof;
+        }, &body);
+        assert(!delivered(r.result) && !r.job[0]);
+        return r;
+    };
+    for (const auto &wire : {ok + "\r\n" + json, ok + "Content-Length: 11\r\n\r\n" + json,
+                             chunks + "4\r\n{\"ok\r\n7\r\n\":true}\r\n0\r\nX-Test: yes\r\n\r\n"}) {
+        auto r = fetch(wire);
+        assert(r.status == 200 && body && body.get() == json);
+    }
+    const std::string full(8192, 'x');
+    fetch(ok + "\r\n" + full);
+    assert(body && body.get() == full);
+    fetch(ok + "\r\n" + json, -2);
+    assert(!body);
+    for (const auto &bad : {ok + "\r\n" + full + 'x', ok + "\r\n" + json + '\0',
+                            ok + "Content-Length: 12\r\n\r\n" + json,
+                            ok + "Content-Length : 11\r\n\r\n" + json,
+                            ok + "Content-Length: 11\r\nContent-Length: 11\r\n\r\n" + json,
+                            chunks + "b\r\n" + json + "\r\n0\r\n",
+                            chunks + "+b\r\n" + json + "\r\n0\r\n\r\n",
+                            chunks + "0\r\nContent-Length: 0\r\n\r\n",
+                            chunks + "2000\r\n" + full + "\r\n1\r\nx\r\n0\r\n\r\n",
+                            "HTTP/1.1 202 Accepted\r\n\r\n" + json}) {
+        fetch(bad);
+        assert(!body);
+    }
+    auto r = fetch("HTTP/1.1 429 Busy\r\nRetry-After: 123\r\n\r\n{}");
+    assert(!body && r.status == 429 && r.retryAfter == 123);
+}
+
 int main() {
     queueTest();
     receipts();
     responses();
+    uploadJobs();
+    historyResponses();
     puts("WDG queue, local receipts, batch outcomes and HTTP responses: PASS");
 }

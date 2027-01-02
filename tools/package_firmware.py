@@ -64,10 +64,22 @@ def main():
         "durin-cardputer-adv", "M5Stack Cardputer ADV", "esp32s3",
         "adv-wardriver/.pio/build/cardputer_adv",
         [(0, "bootloader.bin"), (0x8000, "partitions.bin"), (0x10000, "firmware.bin")],
-        "This ADV includes the matching C5 application. For paired, bootstrapped\n"
-        "nodes, open Nodes and press U after updating the ADV. Leave all devices\n"
-        "powered until VERIFIED. A full bar only means the bytes were sent. Retry\n"
-        "with U if needed. Confirmed builds are skipped. No SD copy is needed.",
+        "Update only the ADV on an existing cluster. Working C5 0.4.2 nodes\n"
+        "can stay installed. The ADV already carries the node firmware.\n\n"
+        "The ADV starts stopped. Press T for a storage check. STORAGE READY\n"
+        "leaves recording stopped. Press 1 for Home. Check any previous trip\n"
+        "warning with 8. On stop, keep power on until FINISHING clears.\n"
+        "SAVED means no storage fault was reported. If you see PARTIALLY SAVED\n"
+        "or SAVE FAILED, keep the files and copy the totals before restarting.\n"
+        "R starts at zero. Use 8 for history and Shift+L to lock or unlock Home.\n"
+        "On 2 Nodes, Enter shows per-node activity. The optional N5 AUX cannot\n"
+        "receive the bundled C5 image. Check 4 Files then H for WDG receipts.\n"
+        "On 5 WDG, U or Enter sends files. Use one uploader per trip.\n\n"
+        "For paired OTA nodes, stop recording and open Nodes. Press I to check\n"
+        "versions without updating. Use semicolon or period to select. Press U for\n"
+        "that node, or A for all paired base nodes (1-4). Check the target and\n"
+        "press Enter to confirm or Back to cancel. Keep stable power through\n"
+        "VERIFIED even after 100%. Confirmed builds are skipped.",
         version,
     )
     node = package(
@@ -76,7 +88,7 @@ def main():
         [(0x2000, "bootloader.bin"), (0x8000, "partitions.bin"),
          (0xf000, "ota_data_initial.bin"), (0x20000, "firmware.bin")],
         "USB bootstrap or recovery. This resets OTA slot selection to the factory\n"
-        "app. For routine updates on paired nodes, use Nodes > U on the updated ADV.",
+        "app. For routine updates on paired nodes, use the ADV Nodes menu instead.",
         version,
     )
     (OUT / "SHA256SUMS.txt").write_bytes((adv + node).encode("ascii"))

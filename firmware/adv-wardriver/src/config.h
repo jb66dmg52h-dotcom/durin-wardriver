@@ -5,7 +5,9 @@
 constexpr const char *PROJECT_NAME = "DURIN";
 constexpr const char *PROJECT_TAGLINE = "WiFi / BLE / MESH / GNSS";
 // Bump for every ADV firmware revision; the splash screen displays this value.
-constexpr const char *FIRMWARE_VERSION = "0.49";
+#define DURIN_ADV_VERSION "1.2.1"
+constexpr const char *FIRMWARE_VERSION = DURIN_ADV_VERSION;
+constexpr const char *ADV_LABEL = "DURIN ADV " DURIN_ADV_VERSION;
 
 // Cardputer ADV: separate display (FSPI) and SD (HSPI) buses.
 constexpr int PIN_LCD_MOSI = 35;
@@ -72,7 +74,6 @@ constexpr uint16_t TFT_NATIVE_W = 135;
 constexpr uint16_t TFT_NATIVE_H = 240;
 
 // Moderate backlight brightness.
-constexpr uint8_t DISPLAY_BRIGHTNESS = 128;
 
 constexpr bool REQUIRE_GPS_FIX_TO_LOG = true;
 constexpr bool WIFI_PASSIVE_SCAN = true;
@@ -103,8 +104,6 @@ constexpr uint32_t SD_SPI_FREQUENCY_HZ = 4000000;
 constexpr uint32_t SD_POWER_SETTLE_MS = 650;
 constexpr uint8_t SD_INIT_ATTEMPTS_PER_SPEED = 3;
 constexpr uint32_t SD_VERIFY_BYTES = 4096;
-constexpr uint32_t LOG_FLUSH_INTERVAL_MS = 1000;
-constexpr uint16_t LOG_FLUSH_ROW_BATCH = 32;
 constexpr uint32_t DENSITY_GAUGE_MAX_COUNT = 30000;
 constexpr uint32_t UI_REFRESH_MS = 250;
 constexpr uint32_t DASHBOARD_ANIMATION_MS = 125;
@@ -118,9 +117,11 @@ constexpr const char *WIFI_PASSWORD_PATH = "/wifi_password.txt";
 constexpr const char *WDG_API_KEY_PATH = "/wdg_api_key.txt";
 constexpr const char *UI_THEME_PATH = "/adv_theme.txt";
 constexpr const char *LED_MODE_PATH = "/adv_led.txt";
+constexpr const char *DISPLAY_MODE_PATH = "/adv_display.txt";
 constexpr const char *SCREEN_SAVER_PATH = "/adv_saver.txt";
 constexpr const char *PICKUP_WAKE_PATH = "/pickup_wake.txt";
 constexpr const char *MESH_BEEP_PATH = "/mesh_beep.txt";
+constexpr const char *TRIP_BEEP_PATH = "/trip_beep.txt";
 constexpr const char *AXON_DETECT_PATH = "/axon_detect.txt";
 constexpr const char *CONFIG_BACKUP_PATH = "/ADV_CFG.TXT";
 constexpr bool ALLOW_SD_LINK_CONFIG = true;
@@ -150,14 +151,12 @@ constexpr uint8_t WDG_MESH_BATCH_RECORDS = 12;
 constexpr uint8_t WDG_UPLOAD_MAX_ATTEMPTS = 3;
 constexpr uint32_t WDG_UPLOAD_RETRY_SECONDS = 5;
 constexpr uint32_t WDG_UPLOAD_MAX_RETRY_SECONDS = 60;
-constexpr bool AUTO_DELETE_UPLOADED_CSV = false;
 constexpr uint32_t WIGLE_HEADER_ONLY_BYTES = 308;
 constexpr size_t MAX_STORAGE_FILE_ITEMS = 64;
 constexpr uint8_t STORAGE_VISIBLE_ROWS = 4;
 constexpr uint8_t STORAGE_INDEX_ENTRIES_PER_LOOP = 8;
 constexpr uint32_t STORAGE_INDEX_SLICE_BUDGET_US = 6000;
 constexpr size_t MAX_PENDING_UPLOAD_FILES = 96;
-constexpr size_t MAX_EMPTY_CLEANUP_FILES = 160;
 
 // Power-of-two signature table used to de-dupe the active capture file.
 // It stores compact address hashes, not full MAC strings.
