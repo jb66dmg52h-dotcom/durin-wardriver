@@ -25,6 +25,47 @@ to **FILES**. Check all CSVs belonging to the same trip, excluding two
 headers in each. Verification is a point-in-time filesystem check.
 Back up the card if any warning appears.
 
+## Copy one trip into RCR Drive
+
+ADV 1.1 and 1.2 use the same WiGLE 1.6 CSV format. Use an RCR Drive build
+with multi-file import. Choosing **Cardputer ADV + C5** in the app leaves
+Start and Stop on the ADV. No live phone link or node update is required.
+
+1. While parked, press **S** and wait for **FINISHING** to clear. Check
+   **8 Trip Stats** and note **CSV ROWS**. **AP ROWS** already includes
+   **NODE AP**. In **4 Files**, select each file and press **H** to
+   review its WDG history. Press **H** again to return.
+2. Press **E** in Files. Wait for **SAFE TO REMOVE SD**, then back up the
+   card privately. Copy the trip's CSVs from `/wardrive` without editing them.
+   Keep both header lines in each file.
+3. In RCR, open **Drives → Import CSV**. Select **one trip**.
+   Include all its local segments and the cluster file if present in the
+   same selection. Check the time range inside the files when in doubt.
+   The filenames alone cannot identify a trip.
+   Grouping all parts lets RCR apply opt-outs across the whole selection.
+4. Review the result on the phone. Compare the ADV total with the sum
+   of data rows across the originals. Unique counts can be smaller due to
+   repeats, missing GPS or time, invalid rows and privacy exclusions.
+
+| Example from the card | Contents |
+| --- | --- |
+| `AP000026.CSV` | Local Wi-Fi rows with type `WIFI` |
+| `CL0000000a.CSV` | Wi-Fi rows saved by the cluster writer, also `WIFI` |
+| `BT000003.CSV` | Bluetooth rows with type `BLE` |
+| `WD_001.CSV` | Original local filename. Check for a failed write, interrupted trip or rename issue before including a copy. |
+
+If a file is incomplete, the totals disagree or the whole trip exceeds
+the app's import limits, keep the originals together for review. Avoid
+splitting the trip into separate submissions. Leave Mesh logs, settings,
+journals, summaries and receipts out of the file picker.
+
+**Choose one uploader per trip.** A CSV does not carry its WDG receipt.
+RCR cannot tell from the file that the ADV already sent it. Keep
+**QUEUED**, **REVIEW**, **SENT** and **DUP** trips local in RCR.
+If a receipt is missing or the status is unclear, check
+[WDG history](adv-051.md) first. Removing names still leaves addresses,
+times and locations in a CSV. Keep it private.
+
 ## Cleanup in 1.2
 
 Uploads leave the files and receipts on the card. To reclaim space on

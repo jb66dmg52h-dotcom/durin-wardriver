@@ -52,6 +52,7 @@ live WDG verification remain open. Use the controls while parked.
 
 ### Setup and support
 
+- [Copy one trip into RCR Drive](docs/storage.md#copy-one-trip-into-rcr-drive) (ADV 1.1 and 1.2)
 - [First-time pairing](docs/build-and-provision.md) and [C5 updates over the air](docs/node-ota.md)
 - [Wi-Fi and WDG setup](firmware/adv-wardriver/README.md#upload-configuration) and [held uploads](docs/adv-051.md)
 - [Trip recovery](docs/adv-052.md), [optional USB diagnostics](docs/adv-054.md) and [hardware checks](docs/hardware-performance.md)
